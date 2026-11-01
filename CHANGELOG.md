@@ -24,7 +24,15 @@
 
 - `pymui.testing`: headless `click`, `press`, `type_text`, `run_frame`, `drawn_text`, and `sdl_event`, the former private `_translate_sdl_event` hook. `make test-window` adds tests that need a GL window.
 
-- `examples/desktop_demo.py`.
+- `examples/desktop_demo.py`, and `examples/todo.py` (`make todo`): a todo list saved to a JSON file.
+
+- Keyboard navigation. Tab reaches every interactive control, not only textboxes. Return or Space activates buttons, checkboxes, headers and tree nodes; Left and Right adjust sliders and number fields; a listbox is one stop with Up and Down. An open popup or `ctx.focus_trap()` confines Tab, and focus returns on exit. `ctx.nav_stop(id, rect)` adds custom controls. Focus is kept in a separate ID because microui drops focus from a non-textbox control on the next frame without a held button.
+
+- `Key.SPACE`, and `ctx.scroll_into_view()`.
+
+- `widgets.root_window`, `widgets.modal`, `widgets.tooltip`. `ctx.set_viewport()` gives microui the OS window size; `App` calls it. `ContainerWrapper.zindex` is writable, and `ctx.last_rect` is readable.
+
+- `pymui.wake()` and `EventType.WAKE` interrupt `wait_event()` from any thread. `App.redraw()` uses it on worker threads.
 
 ### Fixed
 
@@ -36,11 +44,21 @@
 
 - The leak-detection workflow ran `uv add psutil`. That added psutil to the runtime dependencies and rewrote `uv.lock`. It now runs `uv sync --dev --locked`.
 
+- Keys and mouse buttons stayed down after the window lost focus, because the release event goes to the other window.
+
+- Autosized windows ran past the OS window. A 20-item combo in a 300 px window drew its last item at y=735. They now stay inside `ctx.viewport`, and a popup scrolls if it is taller.
+
+- Escape did not close popups. It now closes the popup and is consumed, so the application does not also act on it.
+
+- `wait_event()` held the GIL while blocked, so worker threads could not run during `App(idle_timeout=...)`.
+
 ### Removed
 
 - `doc/SDL2/`: 78 vendored SDL2 headers that no build path used. The build finds SDL through `find_package(SDL2)`.
 
 ### Changed
+
+- Tab also stops on non-textbox controls, so forms with buttons have more stops than before.
 
 - Custom renderers must handle `Command.IMAGE`. `Command.MAX` rose by one.
 

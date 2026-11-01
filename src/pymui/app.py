@@ -17,6 +17,7 @@ UI frame per iteration, and renders with the bundled OpenGL renderer.
 from __future__ import annotations
 
 import sys
+import threading
 import time
 from typing import Callable
 
@@ -32,6 +33,7 @@ from .pymui import (
     renderer_resize,
     renderer_shutdown,
     wait_event,
+    wake,
 )
 
 # Pixels scrolled per wheel notch; matches the microui C demo.
@@ -78,6 +80,7 @@ class App:
         self.resizable = resizable
         self.bg = bg if bg is not None else Color(90, 95, 100)
         self.ctx = Context()
+        self.ctx.set_viewport(width, height)
         self.running = False
         self.max_fps = max_fps
         self.idle_timeout = idle_timeout
@@ -104,8 +107,13 @@ class App:
         self.running = False
 
     def redraw(self) -> None:
-        """Build the next frame without waiting for input (see `idle_timeout`)."""
+        """Build the next frame without waiting for input (see `idle_timeout`).
+
+        Safe from a worker thread, which also interrupts the wait.
+        """
         self._redraw = True
+        if threading.current_thread() is not threading.main_thread():
+            wake()
 
     def drop_file(self, path: str) -> None:
         """Called when a file is dropped on the window. Override to handle it."""
@@ -135,12 +143,17 @@ class App:
         elif t == EventType.RESIZE:
             self.width, self.height = event.x, event.y
             renderer_resize(self.width, self.height)
+            ctx.set_viewport(self.width, self.height)
         elif t == EventType.DROPFILE:
             self.drop_file(event.text)
         elif t == EventType.FOCUS_GAINED:
             self.focused = True
         elif t == EventType.FOCUS_LOST:
             self.focused = False
+            # The release events go to whichever window has focus now.
+            ctx.input_keyup(ctx.key_down)
+            pos = ctx.mouse_pos
+            ctx.input_mouseup(pos.x, pos.y, ctx.mouse_down)
 
     def step(self, frame: Callable[[Context], None]) -> None:
         """Handle pending events, build one frame, and render it.

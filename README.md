@@ -463,6 +463,26 @@ widgets.progress_bar(ctx, done, 0, total)
 
 The `name` argument is the ID key and popup/panel name; keep it unique within the window. Menus and combo lists open below their button.
 
+### Keyboard
+
+| Key | Action |
+|-|-|
+| Tab, Shift+Tab | Next or previous control; scrolls it into view |
+| Return, Space | Activate a button, checkbox, header, tree node or menu item |
+| Left, Right | Adjust a slider or number field |
+| Up, Down | Move a listbox selection, or move through an open popup |
+| Escape | Close the open popup |
+
+`ctx.nav_stop(id, rect)` makes a custom control a Tab stop.
+
+### Scope
+
+pymui targets tools and utility panels. It does not support:
+
+- Screen readers.
+- Right-to-left or complex-script text, and inline IME composition.
+- Multi-line text editing and undo.
+
 ## Data Types
 
 ### Core Types
@@ -626,6 +646,7 @@ pymui/
 
 | File | Run | Shows |
 |-|-|-|
+| `examples/todo.py` | `make todo` | A usable todo list saved to `~/.pymui-todo.json` |
 | `examples/showcase.py` | `make showcase` | Every feature: widgets, stable IDs, scopes, custom widgets, layout, live guard errors, style editing, TrueType fonts |
 | `examples/demo.py` | `make demo` | Port of microui's C demo |
 | `examples/desktop_demo.py` | `uv run python examples/desktop_demo.py` | Menu bar, tabs, combo, listbox, progress bar, caret editing, clipboard, images, file drop, idle redraw |

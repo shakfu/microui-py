@@ -102,6 +102,7 @@ def test_sdl_event_translation(raw, expected):
     "sym, key",
     [
         (27, Key.ESCAPE),
+        (32, Key.SPACE),
         (127, Key.DELETE),
         (0x40000050, Key.LEFT),
         (0x4000004F, Key.RIGHT),
@@ -123,7 +124,7 @@ def test_navigation_keys_mapped(sym, key):
 def test_key_bits_distinct():
     names = [n for n in dir(Key) if n.isupper()]
     bits = [getattr(Key, n) for n in names]
-    assert len(set(bits)) == len(bits) == 14
+    assert len(set(bits)) == len(bits) == 15
     assert all(b and b & (b - 1) == 0 for b in bits)
 
 

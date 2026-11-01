@@ -123,3 +123,18 @@ def test_wait_event_times_out(window):
     t0 = time.monotonic()
     pymui.wait_event(0.05)
     assert time.monotonic() - t0 < 1.0
+
+
+def test_wake_interrupts_wait_from_a_worker_thread(window):
+    import threading
+
+    while pymui.poll_event() is not None:
+        pass
+    timer = threading.Timer(0.05, pymui.wake)
+    start = time.monotonic()
+    timer.start()
+    while (event := pymui.wait_event(5.0)) is not None and event.type != pymui.EventType.WAKE:
+        pass
+    timer.join()
+    assert event is not None
+    assert time.monotonic() - start < 2.0

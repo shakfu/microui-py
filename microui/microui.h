@@ -123,6 +123,7 @@ enum {
     MU_KEY_DOWN      = (1 << 10),
     MU_KEY_HOME      = (1 << 11),
     MU_KEY_END       = (1 << 12),
+    MU_KEY_SPACE     = (1 << 14),
     MU_KEY_TAB       = (1 << 13)
 };
 
@@ -283,6 +284,10 @@ struct mu_Context {
     int text_op;
     int clip_start, clip_end;
     int selecting; /* a left-button drag started in the textbox */
+    /* pymui: size of the OS window, 0 if unknown; autosized windows stay
+    ** inside it. nav_activate is the control the keyboard activates now */
+    mu_Vec2 viewport;
+    mu_Id nav_activate;
     /* stacks */
     mu_stack(char, MU_COMMANDLIST_SIZE) command_list;
     mu_stack(mu_Container*, MU_ROOTLIST_SIZE) root_list;

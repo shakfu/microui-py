@@ -10,7 +10,7 @@
 
 - [ ] Native file dialogs, or document `tkinter.filedialog`.
 
-- [ ] `asyncio` integration example built on `App.step`.
+- [ ] `asyncio` integration example built on `App.step` and `pymui.wake`.
 
 - [ ] Double-click selects a word in a textbox (`Event.clicks` exists; microui input does not carry it).
 

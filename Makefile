@@ -37,6 +37,9 @@ demo:
 showcase:
 	@uv run python examples/showcase.py
 
+todo:
+	@uv run python examples/todo.py
+
 test:
 	@uv run pytest
 

@@ -104,6 +104,7 @@ cdef extern from "microui.h":
         MU_KEY_HOME         = (1 << 11)
         MU_KEY_END          = (1 << 12)
         MU_KEY_TAB          = (1 << 13)
+        MU_KEY_SPACE        = (1 << 14)
 
     # Forward declarations
     ctypedef struct mu_Context
@@ -271,6 +272,8 @@ cdef extern from "microui.h":
         int clip_start
         int clip_end
         int selecting
+        mu_Vec2 viewport
+        mu_Id nav_activate
         # stacks (using macro-generated structs)
         command_list_stack command_list;
         root_list_stack root_list;
@@ -452,7 +455,8 @@ cdef extern from "SDL2/SDL.h":
     void SDL_Quit()
     const char* SDL_GetError()
     int SDL_PollEvent(SDL_Event* event)
-    int SDL_WaitEventTimeout(SDL_Event* event, int timeout)
+    int SDL_WaitEventTimeout(SDL_Event* event, int timeout) nogil
+    int SDL_PushEvent(SDL_Event* event) nogil
     void SDL_free(void* mem)
     char* SDL_GetClipboardText()
     int SDL_SetClipboardText(const char* text)
@@ -506,8 +510,10 @@ cdef extern from "SDL2/SDL.h":
     cdef const SDL_Keycode SDLK_HOME
     cdef const SDL_Keycode SDLK_END
     cdef const SDL_Keycode SDLK_TAB
+    cdef const SDL_Keycode SDLK_SPACE
 
     cdef const Uint32 SDL_QUIT
+    cdef const Uint32 SDL_USEREVENT
     cdef const Uint32 SDL_MOUSEMOTION
     cdef const Uint32 SDL_MOUSEWHEEL
     cdef const Uint32 SDL_TEXTINPUT

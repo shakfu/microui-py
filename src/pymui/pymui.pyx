@@ -546,7 +546,13 @@ cdef class Context:
     cdef set _frame_ids      # widget/container IDs claimed this frame
     cdef dict _auto_ids      # (scope id, code, offset) -> next occurrence
     cdef bytes _pending_text # input text beyond microui's 32-byte buffer
-    cdef list _focus_order   # textbox IDs in this frame's order, for Tab
+    cdef list _focus_order   # keyboard stops in this frame's order, for Tab
+    cdef list _trap_order    # stops inside an open popup or focus_trap
+    cdef set _text_ids       # stops that take microui focus: textboxes
+    cdef mu_Id _nav          # stop with keyboard focus, other than a textbox
+    cdef mu_Id _nav_return   # _nav to restore when the trap ends
+    cdef mu_Id _nav_scroll   # stop to scroll into view when next reached
+    cdef bint _nav_trapped
     cdef list _frame_images  # Images drawn this frame, kept alive until render
 
     def __cinit__(self, *args, **kwargs):
@@ -719,6 +725,10 @@ cdef class Context:
         self._auto_ids.clear()
         self._frame_ids.clear()
         self._focus_order = []
+        self._trap_order = []
+        self._text_ids = set()
+        self.ptr.nav_activate = (self._nav if self.ptr.key_pressed & (MU_KEY_RETURN | MU_KEY_SPACE)
+                                 else 0)
         self._frame_images = []
         self._flush_text()
 
@@ -736,19 +746,122 @@ cdef class Context:
             names = ", ".join(self._scopes) or "microui stacks"
             self.abort_frame()
             raise RuntimeError(f"end() with unclosed scopes: {names}")
-        cdef bint tab = c.key_pressed & MU_KEY_TAB
+        cdef int pressed = c.key_pressed
+        cdef bint clicked = c.mouse_pressed != 0
         cdef bint back = c.key_down & MU_KEY_SHIFT
         cdef mu_Id focus = c.focus
         mu_end(self.ptr)
         self._in_frame = False
         self.ptr.text_op = 0
-        order = self._focus_order
-        if tab and order:
-            if focus in order:
-                i = (order.index(focus) + (-1 if back else 1)) % len(order)
+        self._navigate(pressed, clicked, back, focus)
+
+    cdef _navigate(self, int pressed, bint clicked, bint back, mu_Id focus):
+        """Move keyboard focus. An open popup or focus_trap confines Tab to its
+        stops, and keyboard focus returns to where it was when the trap ends."""
+        trapped = bool(self._trap_order)
+        order = self._trap_order if trapped else self._focus_order
+        if trapped and not self._nav_trapped:
+            self._nav_return, self._nav = self._nav, 0
+            mu_set_focus(self.ptr, 0)  # a textbox below must stop taking input
+        elif self._nav_trapped and not trapped:
+            self._nav = self._nav_return
+        self._nav_trapped = trapped
+        if clicked:
+            self._nav = 0
+        step = 0
+        if pressed & MU_KEY_TAB:
+            step = -1 if back else 1
+        elif trapped and pressed & (MU_KEY_UP | MU_KEY_DOWN):
+            step = -1 if pressed & MU_KEY_UP else 1
+        if step and order:
+            current = focus if focus in order else self._nav
+            if current in order:
+                target = order[(order.index(current) + step) % len(order)]
             else:
-                i = len(order) - 1 if back else 0
-            mu_set_focus(c, order[i])
+                target = order[-1 if step < 0 else 0]
+            is_text = target in self._text_ids
+            mu_set_focus(self.ptr, target if is_text else 0)
+            self._nav = 0 if is_text else target
+            self._nav_scroll = target
+        elif self._nav not in order:
+            self._nav = 0
+
+    cdef int _nav_stop(self, mu_Id wid, mu_Rect r, bint is_text=False) except -1:
+        """Record a keyboard stop; draw the focus ring if `wid` has keyboard focus."""
+        trapped = "popup" in self._scopes or "trap" in self._scopes
+        (self._trap_order if trapped else self._focus_order).append(wid)
+        if is_text:
+            self._text_ids.add(wid)
+        if wid == self._nav_scroll:
+            self._nav_scroll = 0
+            self._scroll_into_view(r)
+        if wid == self._nav:
+            self._reserve()
+            mu_draw_box(self.ptr, r, self.ptr.style.colors[MU_COLOR_TEXT])
+        return 0
+
+    cdef _scroll_into_view(self, mu_Rect r):
+        cdef mu_Container* cnt
+        cdef int i, d, limit
+        for i in range(self.ptr.container_stack.idx - 1, -1, -1):
+            cnt = self.ptr.container_stack.items[i]
+            limit = cnt.content_size.y + 2 * self.ptr.style.padding - cnt.body.h
+            if limit <= 0:
+                continue
+            d = 0
+            if r.y < cnt.body.y:
+                d = r.y - cnt.body.y
+            elif r.y + r.h > cnt.body.y + cnt.body.h:
+                d = r.y + r.h - cnt.body.y - cnt.body.h
+            cnt.scroll.y += d
+            r.y -= d
+
+    def nav_stop(self, unsigned int id, Rect rect) -> bool:
+        """Make custom control `id` a Tab stop; call after drawing it.
+
+        Returns:
+            True if the keyboard activated it this frame (Return or Space).
+        """
+        self._require_clip()
+        self._nav_stop(id, rect.to_c())
+        return id != 0 and id == self.ptr.nav_activate
+
+    @property
+    def nav_focus(self) -> int:
+        """ID of the control with keyboard focus, or 0. Textboxes use `focus`."""
+        return self._nav
+
+    def scroll_into_view(self, Rect rect):
+        """Scroll the open containers so that `rect` is visible."""
+        self._scroll_into_view(rect.to_c())
+
+    def focus_trap(self):
+        """`with ctx.focus_trap():` confines Tab to the stops in the block."""
+        self._open("trap")
+        return _scoped(None, lambda: self._close("trap"))
+
+    def set_viewport(self, int width, int height):
+        """Tell microui the OS window size; autosized windows stay inside it.
+        `App` calls this. 0 means unknown, which disables the limit.
+
+        Raises:
+            ValueError: If a dimension is negative.
+        """
+        if width < 0 or height < 0:
+            raise ValueError("Viewport dimensions cannot be negative")
+        self.ptr.viewport.x = width
+        self.ptr.viewport.y = height
+
+    @property
+    def viewport(self) -> Vec2:
+        """OS window size given to set_viewport(); (0, 0) if unknown."""
+        return Vec2(self.ptr.viewport.x, self.ptr.viewport.y)
+
+    @property
+    def last_rect(self) -> Rect:
+        """Rect most recently returned by layout_next() or used by a widget."""
+        cdef mu_Rect r = self.ptr.last_rect
+        return Rect(r.x, r.y, r.w, r.h)
 
     def abort_frame(self):
         """Discard the current frame instead of calling end().
@@ -980,12 +1093,17 @@ cdef class Context:
                 self._claim(self._hash(blabel), f"button {label!r}")
             else:
                 self._claim(mu_get_id(self.ptr, &icon, sizeof(icon)), f"icon button {icon}")
-            return mu_button_ex(self.ptr, clabel, icon, opt)
+            result = mu_button_ex(self.ptr, clabel, icon, opt)
+            if not opt & MU_OPT_NOINTERACT:
+                self._nav_stop(self.ptr.last_id, self.ptr.last_rect)
+            return result
         bkey = _to_bytes(key)
         self._claim(self._hash(bkey), f"button key {key!r}")
         mu_push_id(self.ptr, <const char*>bkey, len(bkey))
         result = mu_button_ex(self.ptr, clabel, icon, opt)
         mu_pop_id(self.ptr)
+        if not opt & MU_OPT_NOINTERACT:
+            self._nav_stop(self.ptr.last_id, self.ptr.last_rect)
         return result
 
     def checkbox(self, str label, state, key=None) -> tuple:
@@ -1004,6 +1122,7 @@ cdef class Context:
         mu_push_id(self.ptr, <const char*>bkey, len(bkey))
         result = mu_checkbox(self.ptr, blabel, &self._int_slot)
         mu_pop_id(self.ptr)
+        self._nav_stop(self.ptr.last_id, self.ptr.last_rect)
         return (result, self._int_slot)
 
     def textbox(self, str buf, int bufsz=256, int opt=0, key=None) -> tuple:
@@ -1050,7 +1169,7 @@ cdef class Context:
             text = c_buf.decode('utf-8', errors='replace')
         finally:
             free(c_buf)
-        self._focus_order.append(wid)
+        self._nav_stop(wid, self.ptr.last_rect, True)
         self._finish_copy(op, b_buf[:copy_len] if op else None)
         return (result, text)
 
@@ -1072,6 +1191,11 @@ cdef class Context:
         mu_push_id(self.ptr, <const char*>bkey, len(bkey))
         result = mu_slider_ex(self.ptr, &self._real_slot, low, high, step, bfmt, opt)
         mu_pop_id(self.ptr)
+        if self._arrow_step(step if step else (high - low) / 100):
+            self._real_slot = min(max(self._real_slot, low), high)
+            result |= MU_RES_CHANGE
+        if not opt & MU_OPT_NOINTERACT:
+            self._nav_stop(self.ptr.last_id, self.ptr.last_rect)
         return (result, self._real_slot)
 
     def number(self, float value, float step, str fmt="%.2f", int opt=0, key=None) -> tuple:
@@ -1091,7 +1215,21 @@ cdef class Context:
         mu_push_id(self.ptr, <const char*>bkey, len(bkey))
         result = mu_number_ex(self.ptr, &self._real_slot, step, bfmt, opt)
         mu_pop_id(self.ptr)
+        if self._arrow_step(step if step else 1):
+            result |= MU_RES_CHANGE
+        if not opt & MU_OPT_NOINTERACT:
+            self._nav_stop(self.ptr.last_id, self.ptr.last_rect)
         return (result, self._real_slot)
+
+    cdef bint _arrow_step(self, float amount):
+        """Add Left/Right to the value of the just-built control if it has
+        keyboard focus. The new value draws next frame."""
+        cdef int keys = self.ptr.key_pressed
+        cdef int d = (1 if keys & MU_KEY_RIGHT else 0) - (1 if keys & MU_KEY_LEFT else 0)
+        if d == 0 or self._nav == 0 or self.ptr.last_id != self._nav:
+            return False
+        self._real_slot += d * amount
+        return True
 
     cdef int _begin_header(self, bytes blabel, str label, str what) except -1:
         self._require_layout()
@@ -1106,13 +1244,16 @@ cdef class Context:
         """Collapsible header; returns nonzero while expanded. No end call."""
         cdef bytes blabel = label.encode('utf-8')
         self._begin_header(blabel, label, "header")
-        return mu_header_ex(self.ptr, blabel, opt)
+        cdef int res = mu_header_ex(self.ptr, blabel, opt)
+        self._nav_stop(self.ptr.last_id, self.ptr.last_rect)
+        return res
 
     def begin_treenode(self, str label, int opt=0) -> int:
         """Returns nonzero while expanded; then call end_treenode()."""
         cdef bytes blabel = label.encode('utf-8')
         self._begin_header(blabel, label, "tree node")
         cdef int res = mu_begin_treenode_ex(self.ptr, blabel, opt)
+        self._nav_stop(self.ptr.last_id, self.ptr.last_rect)
         if res:
             self._open("treenode")
         return res
@@ -1552,6 +1693,12 @@ cdef class ContainerWrapper:
             return 0
         return self.ptr.zindex
 
+    @zindex.setter
+    def zindex(self, int value):
+        """A negative value keeps a window behind others when clicked."""
+        if self.ptr != NULL:
+            self.ptr.zindex = value
+
     @property
     def open(self) -> int:
         if self.ptr == NULL:
@@ -1805,6 +1952,7 @@ class Key:
     HOME = MU_KEY_HOME
     END = MU_KEY_END
     TAB = MU_KEY_TAB
+    SPACE = MU_KEY_SPACE
 
 
 # Textbox class for persistent state
@@ -1888,7 +2036,7 @@ cdef class Textbox:
         cdef bytes before = self.buffer[:strlen(self.buffer)] if op else None
         cdef int result = mu_textbox_ex(ctx.ptr, self.buffer, self.buffer_size, opt)
         self.current_text = self.buffer.decode('utf-8', errors='replace')
-        ctx._focus_order.append(wid)
+        ctx._nav_stop(wid, ctx.ptr.last_rect, True)
         ctx._finish_copy(op, before)
 
         return (result, self.current_text)
@@ -2120,6 +2268,7 @@ cdef enum:
     _EV_DROPFILE
     _EV_FOCUS_GAINED
     _EV_FOCUS_LOST
+    _EV_WAKE
 
 class EventType:
     QUIT = _EV_QUIT
@@ -2133,6 +2282,7 @@ class EventType:
     RESIZE = _EV_RESIZE
     DROPFILE = _EV_DROPFILE
     FOCUS_GAINED = _EV_FOCUS_GAINED
+    WAKE = _EV_WAKE
     FOCUS_LOST = _EV_FOCUS_LOST
 
 
@@ -2198,6 +2348,7 @@ cdef int _map_key(SDL_Keycode k):
     if k == SDLK_HOME: return MU_KEY_HOME
     if k == SDLK_END: return MU_KEY_END
     if k == SDLK_TAB: return MU_KEY_TAB
+    if k == SDLK_SPACE: return MU_KEY_SPACE
     return 0
 
 
@@ -2212,6 +2363,8 @@ cdef Event _translate(SDL_Event* e):
         return Event(_EV_MOUSEDOWN if t == SDL_MOUSEBUTTONDOWN else _EV_MOUSEUP,
                      e.button.x, e.button.y, _map_button(e.button.button),
                      clicks=e.button.clicks)
+    if t == SDL_USEREVENT:
+        return Event(_EV_WAKE)
     if t == SDL_MOUSEWHEEL:
         if e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED:
             return Event(_EV_MOUSEWHEEL, -e.wheel.x, -e.wheel.y)
@@ -2258,6 +2411,18 @@ def poll_event():
     return None
 
 
+def wake():
+    """Make a blocked wait_event() return an `EventType.WAKE` event.
+
+    Safe from any thread. Does nothing without a window.
+    """
+    cdef SDL_Event e
+    if _window_open:
+        memset(&e, 0, sizeof(e))
+        e.type = SDL_USEREVENT
+        SDL_PushEvent(&e)
+
+
 def wait_event(timeout=None):
     """Block until an event arrives or `timeout` seconds pass; return it or None.
 
@@ -2266,7 +2431,7 @@ def wait_event(timeout=None):
     """
     cdef SDL_Event e
     cdef Event ev
-    cdef int ms
+    cdef int ms, got
     _require_window()
     deadline = None if timeout is None else time.monotonic() + max(timeout, 0)
     while True:
@@ -2274,7 +2439,9 @@ def wait_event(timeout=None):
             ms = -1
         else:
             ms = max(0, min(int((deadline - time.monotonic()) * 1000 + 0.5), 0x7FFFFFFF))
-        if not SDL_WaitEventTimeout(&e, ms):
+        with nogil:  # so that worker threads run, and can call wake()
+            got = SDL_WaitEventTimeout(&e, ms)
+        if not got:
             return None
         ev = _translate_owned(&e)
         if ev is not None:

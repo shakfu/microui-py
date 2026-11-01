@@ -879,7 +879,7 @@ int mu_button_ex(mu_Context* ctx, const char* label, int icon, int opt)
     mu_Rect r = mu_layout_next(ctx);
     mu_update_control(ctx, id, r, opt);
     /* handle click */
-    if (ctx->mouse_pressed == MU_MOUSE_LEFT && ctx->focus == id) {
+    if ((ctx->mouse_pressed == MU_MOUSE_LEFT && ctx->focus == id) || ctx->nav_activate == id) {
         res |= MU_RES_SUBMIT;
     }
     /* draw */
@@ -902,7 +902,7 @@ int mu_checkbox(mu_Context* ctx, const char* label, int* state)
     mu_Rect box = mu_rect(r.x, r.y, r.h, r.h);
     mu_update_control(ctx, id, r, 0);
     /* handle click */
-    if (ctx->mouse_pressed == MU_MOUSE_LEFT && ctx->focus == id) {
+    if ((ctx->mouse_pressed == MU_MOUSE_LEFT && ctx->focus == id) || ctx->nav_activate == id) {
         res |= MU_RES_CHANGE;
         *state = !*state;
     }
@@ -1238,7 +1238,7 @@ static int header(mu_Context* ctx, const char* label, int istreenode, int opt)
     mu_update_control(ctx, id, r, 0);
 
     /* handle click */
-    active ^= (ctx->mouse_pressed == MU_MOUSE_LEFT && ctx->focus == id);
+    active ^= ((ctx->mouse_pressed == MU_MOUSE_LEFT && ctx->focus == id) || ctx->nav_activate == id);
 
     /* update pool ref */
     if (idx >= 0) {
@@ -1408,6 +1408,20 @@ int mu_begin_window_ex(mu_Context* ctx, const char* title, mu_Rect rect, int opt
     if (!cnt || !cnt->open) {
         return 0;
     }
+    if (opt & MU_OPT_POPUP) {
+        /* pymui: Escape closes a popup and is consumed */
+        if (ctx->key_pressed & MU_KEY_ESCAPE) {
+            ctx->key_pressed &= ~MU_KEY_ESCAPE;
+            cnt->open = 0;
+            return 0;
+        }
+        /* pymui: a popup scrolls only when the viewport limits its height */
+        if (ctx->viewport.y > 0 && cnt->rect.h >= ctx->viewport.y) {
+            opt &= ~MU_OPT_NOSCROLL;
+        } else {
+            cnt->scroll = mu_vec2(0, 0);
+        }
+    }
     push(ctx->id_stack, id);
 
     if (cnt->rect.w == 0) {
@@ -1472,6 +1486,13 @@ int mu_begin_window_ex(mu_Context* ctx, const char* title, mu_Rect rect, int opt
         mu_Rect r   = get_layout(ctx)->body;
         cnt->rect.w = cnt->content_size.x + (cnt->rect.w - r.w);
         cnt->rect.h = cnt->content_size.y + (cnt->rect.h - r.h);
+        /* pymui: keep the next frame's rect inside the OS window */
+        if (ctx->viewport.x > 0 && ctx->viewport.y > 0) {
+            cnt->rect.w = mu_min(cnt->rect.w, ctx->viewport.x);
+            cnt->rect.h = mu_min(cnt->rect.h, ctx->viewport.y);
+            cnt->rect.x = mu_clamp(cnt->rect.x, 0, ctx->viewport.x - cnt->rect.w);
+            cnt->rect.y = mu_clamp(cnt->rect.y, 0, ctx->viewport.y - cnt->rect.h);
+        }
     }
 
     /* close if this is a popup window and elsewhere was clicked */
