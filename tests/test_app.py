@@ -273,7 +273,8 @@ def test_idle_step_waits_only_when_no_redraw_is_due(monkeypatch):
 
     waits, frames = [], []
     queue = []
-    monkeypatch.setattr(app_mod, "render", lambda ctx, bg: None)
+    monkeypatch.setattr(app_mod, "render", lambda ctx, bg, present: None)
+    monkeypatch.setattr(app_mod, "renderer_present", lambda: None)
     monkeypatch.setattr(app_mod, "poll_event", lambda: queue.pop(0) if queue else None)
 
     def fake_wait(timeout):
@@ -304,8 +305,130 @@ def test_idle_step_waits_only_when_no_redraw_is_due(monkeypatch):
 def test_continuous_step_never_waits(monkeypatch):
     import pymui.app as app_mod
 
-    monkeypatch.setattr(app_mod, "render", lambda ctx, bg: None)
+    monkeypatch.setattr(app_mod, "render", lambda ctx, bg, present: None)
+    monkeypatch.setattr(app_mod, "renderer_present", lambda: None)
     monkeypatch.setattr(app_mod, "wait_event", lambda t: pytest.fail("waited"))
     app = App(max_fps=None)
     app.step(lambda ctx: None)
     app.step(lambda ctx: None)
+
+
+# App.shortcut
+
+def press_key(app, char, mod=0):
+    app.handle_event(Event(EventType.KEYDOWN, keycode=ord(char), mod=mod))
+
+
+def shortcut_frames(app, *checks):
+    """Run one frame per check; return what each `app.shortcut(*check)` gave."""
+    got = []
+    for check in checks:
+        with app.ctx:
+            got.append(app.shortcut(*check))
+    return got
+
+
+def test_shortcut_fires_once_with_exact_modifiers():
+    from pymui.app import COMMAND_MOD
+
+    app = App()
+    press_key(app, "n", COMMAND_MOD)
+    with app.ctx:
+        assert not app.shortcut("n")  # modifier missing
+        assert not app.shortcut("n", COMMAND_MOD | pymui.Mod.SHIFT)
+        assert app.shortcut("N", COMMAND_MOD)  # letters match either case
+        assert not app.shortcut("n", COMMAND_MOD)  # consumed
+
+
+def test_shortcut_matches_either_side_modifier():
+    app = App()
+    app.handle_event(translate("keydown", ord("z"), 0x0400 | 0x0002))  # SDL LGUI | RSHIFT
+    with app.ctx:
+        assert app.shortcut("z", pymui.Mod.GUI | pymui.Mod.SHIFT)
+
+
+def test_shortcut_lasts_one_frame():
+    app = App()
+    press_key(app, "5")
+    assert shortcut_frames(app, ("x",), ("5",)) == [False, False]
+
+
+def test_bare_shortcut_ignored_while_editing_text():
+    from pymui.app import COMMAND_MOD
+
+    app = App()
+    app.ctx.set_viewport(200, 100)
+    text = ["", ""]
+
+    def ui(ctx):
+        with ctx.window("W", 0, 0, 200, 100) as w:
+            if w.is_open:
+                _, text[0] = ctx.textbox(text[0], key="t")
+                text[1] = (app.shortcut("5"), app.shortcut("z", COMMAND_MOD))
+
+    testing.click(app.ctx, ui, 20, 40)  # focus the textbox
+    assert app.ctx.editing
+    press_key(app, "5")
+    press_key(app, "z", COMMAND_MOD)
+    testing.run_frame(app.ctx, ui)
+    assert text[1] == (False, True)
+
+
+def test_shortcut_label():
+    from pymui.app import shortcut_label
+
+    assert shortcut_label("n", pymui.Mod.CTRL | pymui.Mod.SHIFT) == "Ctrl+Shift+N"
+    assert shortcut_label("5") == "5"
+    assert shortcut_label(" ") == "Space"
+    with pytest.raises(ValueError):
+        shortcut_label("ab")
+
+
+def test_write_png_round_trip(tmp_path):
+    import struct
+    import zlib
+
+    from pymui.app import write_png
+
+    rgba = bytes([255, 0, 0, 255, 0, 255, 0, 128, 0, 0, 255, 0, 9, 9, 9, 255])
+    write_png(tmp_path / "a.png", 2, 2, rgba)
+    data = (tmp_path / "a.png").read_bytes()
+    assert data[:8] == b"\x89PNG\r\n\x1a\n"
+    w, h, depth, kind = struct.unpack(">IIBB", data[16:26])
+    assert (w, h, depth, kind) == (2, 2, 8, 2)
+    idat = data.index(b"IDAT")
+    size = struct.unpack(">I", data[idat - 4 : idat])[0]
+    raw = zlib.decompress(data[idat + 4 : idat + 4 + size])
+    assert raw == b"\0" + bytes([255, 0, 0, 0, 255, 0]) + b"\0" + bytes([0, 0, 255, 9, 9, 9])
+    with pytest.raises(ValueError):
+        write_png(tmp_path / "b.png", 2, 2, rgba[:-1])
+
+
+def test_read_pixels_needs_window():
+    with pytest.raises(RuntimeError):
+        pymui.renderer_read_pixels()
+
+
+def test_redraw_in_shortens_idle_wait(monkeypatch):
+    import pymui.app as app_mod
+
+    now = [100.0]
+    waits = []
+    monkeypatch.setattr(app_mod.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(app_mod, "render", lambda ctx, bg, present: None)
+    monkeypatch.setattr(app_mod, "renderer_present", lambda: None)
+    monkeypatch.setattr(app_mod, "poll_event", lambda: None)
+
+    def fake_wait(timeout):
+        waits.append(timeout)
+        now[0] += timeout
+        return None
+
+    monkeypatch.setattr(app_mod, "wait_event", fake_wait)
+    app = App(idle_timeout=1.0, max_fps=None)
+    app.step(lambda ctx: None)  # first frame: no wait
+    app.redraw_in(0.25)
+    app.redraw_in(0.5)  # a later request does not delay the earlier one
+    app.step(lambda ctx: None)
+    app.step(lambda ctx: None)  # deadline consumed: back to idle_timeout
+    assert waits == [0.25, 1.0]

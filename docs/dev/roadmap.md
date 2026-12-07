@@ -12,6 +12,8 @@ Evidence was gathered on macOS only. Linux and Windows are untested. Each item i
 
 Tools and utility panels. `README.md` lists what is out of scope. Tier 3 needs rework of the text stack, accessibility and probably the renderer.
 
+Decided 2026-12-07: features that need new microui command types or renderer work (multiple font sizes, lines and arcs, proportional layout) are out of scope; cui-py covers them. Composite widgets in Python over the existing API stay in scope.
+
 ## Tier 1: bugs and blockers
 
 - [x] Clear held keys and mouse buttons on focus loss. Shift and the left button stay down after `FOCUS_LOST` (measured).
@@ -35,7 +37,7 @@ Tools and utility panels. `README.md` lists what is out of scope. Tier 3 needs r
 
 - [ ] Accessibility: no screen-reader support, because the UI is drawn as GL quads (inferred). Immediate-mode IDs make a bridge such as AccessKit hard to add. If this stays unsupported, state it in `README.md`.
 - [ ] Text shaping: right-to-left and complex scripts do not work (`doc/architecture.md`).
-- [ ] Fonts: only one font is active at a time, so bold and heading sizes cannot mix. No fallback font.
+- [ ] Fonts: only one font is active at a time, so bold and heading sizes cannot mix. No fallback font. Out of scope (see Target).
 - [ ] IME: no `SDL_TEXTEDITING` or `SDL_SetTextInputRect`. Composition text will not appear inline, and the candidate window is probably misplaced (inferred).
 - [ ] HiDPI: mouse input on scaled displays is unchecked (in `TODO.md`). No Windows DPI-awareness hint, so output may be blurry (inferred).
 - [ ] Renderer: OpenGL 1.x is deprecated by Apple. It works today.

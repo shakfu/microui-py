@@ -2,23 +2,23 @@
 """Tic-tac-toe: menus and shortcuts built from one action table.
 
 Each row of `ACTIONS` names its menu, label, shortcut, and how to run, check
-and enable it. The menu bar and the key handler both read the table, so a
-menu item and its key cannot drift apart. Rows with no menu are shortcut
+and enable it. The menu bar and the shortcut check both read the table, so
+a menu item and its key cannot drift apart. Rows with no menu are shortcut
 only: keys 1 to 9 play a square.
 
-`widgets.menu_bar` takes plain strings, so checked items carry a "[x]" prefix
-and disabled items are left out of the menu.
+    python examples/tictactoe.py [--png PATH]
 """
 
 from __future__ import annotations
 
+import argparse
 import functools
-import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from pymui import Color, EventType, Key, Option, Rect, widgets
-from pymui.app import COMMAND_MOD, App
+from pymui import Color, Key, Option, Rect, widgets
+from pymui.app import COMMAND_MOD, App, shortcut_label
+from pymui.widgets import MenuItem
 
 EMPTY = "." * 9
 LINES = [(0, 1, 2), (3, 4, 5), (6, 7, 8), (0, 3, 6), (1, 4, 7), (2, 5, 8), (0, 4, 8), (2, 4, 6)]  # fmt: skip
@@ -129,21 +129,10 @@ class TicTacToe(App):
     def reset_score(self) -> None:
         self.score = dict.fromkeys(self.score, 0)
 
-    # -- input -----------------------------------------------------------
-
-    def handle_event(self, event) -> None:
-        if event.type == EventType.KEYDOWN:
-            command = bool(event.mod & COMMAND_MOD)
-            for a in ACTIONS:
-                if a.key == event.keycode and a.command == command:
-                    if a.enabled(self):
-                        a.run(self)
-                    return
-        super().handle_event(event)
-
     # -- frame -----------------------------------------------------------
 
     def frame(self, ctx) -> None:
+        self.run_shortcuts()
         with widgets.root_window(ctx):
             self.menus(ctx)
             ctx.layout_row([-1], 0)
@@ -156,23 +145,32 @@ class TicTacToe(App):
         if self.help_open:
             self.help_dialog(ctx)
 
-    def menus(self, ctx) -> None:
-        items: dict[str, list[str]] = {}
-        by_label: dict[tuple[str, str], Action] = {}
+    def run_shortcuts(self) -> None:
         for a in ACTIONS:
-            if a.menu and a.enabled(self):
-                label = a.menu_label(self)
-                items.setdefault(a.menu, []).append(label)
-                by_label[a.menu, label] = a
+            if a.key and self.shortcut(a.key, a.mod) and a.enabled(self):
+                a.run(self)
+                return  # one action a frame
+
+    def menus(self, ctx) -> None:
+        items: dict[str, list[MenuItem | None]] = {}
+        for a in ACTIONS:
+            if a.menu:
+                entries = items.setdefault(a.menu, [])
+                if a.separator:
+                    entries.append(None)
+                entries.append(a.menu_item(self))
         if chosen := widgets.menu_bar(ctx, items):
-            by_label[chosen].run(self)
+            BY_MENU[chosen].run(self)
 
     def board_view(self, ctx) -> None:
-        vp = ctx.viewport
+        vp, style = ctx.viewport, ctx.style
         cell = max(min(vp.x - 40, vp.y - 160) // 3, 20)
+        board_w = 3 * cell + 2 * style.spacing
+        indent = max((vp.x - board_w) // 2 - style.padding - style.spacing, 0)
         line = winning_line(self.board) or ()
         for row in range(3):
-            ctx.layout_row([cell] * 3, cell)
+            ctx.layout_row([indent] + [cell] * 3, cell)
+            ctx.layout_next()  # centres the board
             for i in range(row * 3, row * 3 + 3):
                 mark = self.board[i] if self.board[i] != "." else ""
                 if ctx.button(mark, opt=Option.ALIGNCENTER, key=f"sq{i}"):
@@ -183,7 +181,7 @@ class TicTacToe(App):
                     ctx.draw_box(Rect(r.x + 1, r.y + 1, r.w - 2, r.h - 2), WIN_COLOR)
 
     def help_dialog(self, ctx) -> None:
-        with widgets.modal(ctx, "How to play", 260, 110):
+        with widgets.modal(ctx, "How to play", 260):
             ctx.layout_row([-1], 0)
             ctx.text(
                 "Get three in a row. Click a square, or press 1 to 9: "
@@ -196,48 +194,52 @@ class TicTacToe(App):
 
 # -- the action table ----------------------------------------------------
 
-COMMAND_NAME = "Cmd" if sys.platform == "darwin" else "Ctrl"
-
-
 @dataclass(frozen=True)
 class Action:
     menu: str | None  # None: shortcut only, no menu item
     label: str
     run: Callable[[TicTacToe], None]
-    key: int | None = None  # SDL keycode; letters and digits are their ASCII codes
-    command: bool = False  # with Cmd (macOS) or Ctrl
+    key: str = ""  # one character; "" for no shortcut
+    mod: int = 0  # Mod bits, e.g. COMMAND_MOD
     checked: Callable[[TicTacToe], bool] | None = None
     enabled: Callable[[TicTacToe], bool] = lambda g: True
+    separator: bool = False  # a separator above this item
 
-    def menu_label(self, game: TicTacToe) -> str:
-        label = self.label
-        if self.checked:
-            label = ("[x] " if self.checked(game) else "[ ] ") + label
-        if self.key is not None:
-            mod = f"{COMMAND_NAME}+" if self.command else ""
-            label += f"  ({mod}{chr(self.key).upper()})"
-        return label
+    def menu_item(self, game: TicTacToe) -> MenuItem:
+        return MenuItem(
+            self.label,
+            shortcut=shortcut_label(self.key, self.mod) if self.key else "",
+            checked=self.checked(game) if self.checked else None,
+            enabled=self.enabled(game),
+        )
 
 
 def _square(i: int) -> Action:
     return Action(None, f"Play square {i + 1}", lambda g: g.play(i),
-                  key=ord(str(i + 1)), enabled=lambda g: g.can_play(i))  # fmt: skip
+                  key=str(i + 1), enabled=lambda g: g.can_play(i))  # fmt: skip
 
 
 # fmt: off
 ACTIONS: list[Action] = [
-    Action("Game", "New game", TicTacToe.new_game, ord("n"), command=True),
-    Action("Game", "Undo move", TicTacToe.undo, ord("z"), command=True, enabled=lambda g: g.can_undo),
-    Action("Game", "Quit", TicTacToe.quit, ord("q"), command=True),
+    Action("Game", "New game", TicTacToe.new_game, "n", COMMAND_MOD),
+    Action("Game", "Undo move", TicTacToe.undo, "z", COMMAND_MOD, enabled=lambda g: g.can_undo),
+    Action("Game", "Quit", TicTacToe.quit, "q", COMMAND_MOD, separator=True),
     Action("Players", "Two players", lambda g: g.set_mode(False, False), checked=lambda g: not g.vs_computer),
     Action("Players", "Against the computer", lambda g: g.set_mode(True, g.computer_first), checked=lambda g: g.vs_computer),
     Action("Players", "Computer plays first", lambda g: g.set_mode(True, not g.computer_first), checked=lambda g: g.computer_first, enabled=lambda g: g.vs_computer),
-    Action("Players", "Reset score", TicTacToe.reset_score),
-    Action("Help", "How to play", lambda g: setattr(g, "help_open", True), ord("h"), command=True),
+    Action("Players", "Reset score", TicTacToe.reset_score, separator=True),
+    Action("Help", "How to play", lambda g: setattr(g, "help_open", True)),
     *(_square(i) for i in range(9)),
 ]
 # fmt: on
+BY_MENU = {(a.menu, a.label): a for a in ACTIONS if a.menu}
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--png", help="save one frame to this PNG file and quit")
+    TicTacToe().run(png=parser.parse_args().png)
 
 
 if __name__ == "__main__":
-    TicTacToe().run()
+    main()

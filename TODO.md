@@ -1,26 +1,28 @@
 # TODO
 
-Items marked (examples) came from porting cui-py's `hello`, `tictactoe` and `dashboard`. Their priority assumes microui-py targets utility panels (`docs/dev/roadmap.md`); items under Low point to cui-py instead if it does not.
+Items marked (examples) came from porting cui-py's `hello`, `tictactoe` and `dashboard`. microui-py targets utility panels; see Target in `docs/dev/roadmap.md`.
 
 ## Critical
 
 ## High
 
-- [ ] Pixel output: read back the rendered frame to a PNG (`render()` then `renderer_read_pixels`, or a headless rasterizer). No example can be checked visually today; cui-py has `save_png`. (examples)
+- [x] Pixel output: `renderer_read_pixels`, `App.run(png=...)`, `--png` in the new examples. Needs a window; a headless rasterizer remains open if CI screenshots matter. (examples)
 
-- [ ] App-level shortcuts. `App` forwards only microui's 15 `Key` values, so `tictactoe.py` overrides `handle_event` and matches SDL keycodes and `COMMAND_MOD` by hand. A matched shortcut should also drop its `TEXT` event, which digits currently send to a focused textbox. (examples)
+- [x] App-level shortcuts: `App.shortcut`. Bare-key shortcuts are ignored while a textbox has focus instead of dropping their `TEXT` event. (examples)
 
-- [ ] `widgets.menu_bar` items with state: checked, disabled, separators, shortcut hints. Items are plain strings, so `tictactoe.py` prefixes "[x]", leaves disabled items out, and matches on label text. (examples)
+- [x] `widgets.menu_bar` items with state: `MenuItem` (checked, disabled, shortcut hint) and `None` separators. (examples)
 
 ## Medium
 
-- [ ] Detect clipped content in fixed-height containers. A 54 px panel silently dropped its third row in `dashboard.py`. Panels and `widgets.modal` take a height in pixels; consider an autosize option or a warning when content overflows a `NOSCROLL` container. (examples)
+- [x] Detect clipped content in fixed-height containers: `ctx.overflowed`; `tests/test_examples.py` asserts it is empty for the new examples. (examples)
 
-- [ ] Virtualized rows: a helper that gives the first and last visible row of a panel from `scroll` and `body`. `dashboard.py` lays out all 2000 rows each frame; 50,000 listbox items took 95 ms (roadmap). (examples)
+- [x] Autosize for panels and `widgets.modal`: `widgets.fit_height`, and `modal` without `height`. (examples)
 
-- [ ] `draw_control_text` with a `Color`, not only a `ColorIndex`. `dashboard.py` centres coloured text by hand with `draw_text` and `renderer_get_text_height()`. (examples)
+- [x] Virtualized rows: `widgets.rows`. `widgets.listbox` does not use it yet. (examples)
 
-- [ ] Timed redraw, such as `app.redraw_in(seconds)`. `idle_timeout` is a fixed poll; animation and delayed tooltips need continuous redraw or a thread calling `redraw()`. (examples)
+- [x] `draw_control_text` with a `Color`. (examples)
+
+- [x] Timed redraw: `App.redraw_in(seconds)`. (examples)
 
 ## Low
 
@@ -32,8 +34,12 @@ Items marked (examples) came from porting cui-py's `hello`, `tictactoe` and `das
 
 - [ ] Check HiDPI mouse input on a scaled display; only rendering was checked at scale 2.
 
-- [ ] Line, polyline, arc and rounded-rect commands. Charts are bars only, and `tictactoe.py` draws marks as button text. Needs new command types in `microui.c` and the renderer. (examples)
+## Out of scope
 
-- [ ] Proportional layout columns, such as cui-py's `grow(2)`. Widths are fixed pixels or fill-from-the-right; `tictactoe.py` computes its cell size from the viewport. (examples)
+Decided 2026-12-07 (`docs/dev/roadmap.md`, Target): these need new microui command types or renderer work; cui-py covers them.
 
-- [ ] Font sizes for headings and large values. Tracked as roadmap Tier 3 "Fonts"; `dashboard.py` and `tictactoe.py` show the need. (examples)
+- Line, polyline, arc and rounded-rect commands. (examples)
+
+- Proportional layout columns, such as cui-py's `grow(2)`. (examples)
+
+- Font sizes for headings and large values. (examples)

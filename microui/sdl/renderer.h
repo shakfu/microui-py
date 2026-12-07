@@ -18,6 +18,8 @@ void r_draw_icon(int id, mu_Rect rect, mu_Color color);
 void r_set_clip_rect(mu_Rect rect);
 void r_clear(mu_Color color);
 void r_present(void);
+void r_get_drawable_size(int *w, int *h);
+ int r_read_pixels(unsigned char *out);
 float r_get_scale(void);
  int r_generation(void);
 unsigned r_image_create(const unsigned char *rgba, int w, int h);

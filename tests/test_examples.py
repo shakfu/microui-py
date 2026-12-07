@@ -245,14 +245,35 @@ def test_tictactoe_command_shortcuts(ttt):
     assert ttt.board == "." * 9
 
 
-def test_tictactoe_menu_switches_mode_and_hides_disabled(ttt):
+def test_tictactoe_menu_switches_mode_and_disables_item(ttt):
     click_label(ttt, "Players")
-    assert "Computer plays first" in " ".join(testing.drawn_text(ttt.ctx))
-    click_label(ttt, "[ ] Two players")
+    click_label(ttt, "Two players")
     assert not ttt.vs_computer
     click_label(ttt, "Players")
-    assert "Computer plays first" not in " ".join(testing.drawn_text(ttt.ctx))
-    assert "Two players" in testing.drawn_text(ttt.ctx)
+    click_label(ttt, "Computer plays first")  # disabled in two-player mode
+    assert not ttt.vs_computer and not ttt.computer_first
+
+
+def test_tictactoe_menu_shows_shortcut_hints(ttt):
+    from pymui.app import COMMAND_MOD, shortcut_label
+
+    click_label(ttt, "Game")
+    assert shortcut_label("n", COMMAND_MOD) in testing.drawn_text(ttt.ctx)
+
+
+@pytest.mark.parametrize("name, cls, tab", [
+    ("hello", "Hello", None),
+    ("tictactoe", "TicTacToe", None),
+    ("dashboard", "Dashboard", 0),
+    ("dashboard", "Dashboard", 1),
+    ("logview", "LogView", None),
+])
+def test_examples_do_not_clip_content(name, cls, tab):
+    app = getattr(load(name), cls)()
+    if tab is not None:
+        app.tab = tab
+    run_frames(app, 3)
+    assert app.ctx.overflowed == []
 
 
 def test_tictactoe_win_is_scored(ttt):
@@ -294,3 +315,104 @@ def test_dashboard_header_sorts_orders():
     click_label(app, "Orders  ^")
     assert [r[1] for r in app.rows] == sorted(orders, reverse=True)
     assert "Orders  v" in testing.drawn_text(app.ctx)
+
+
+# examples/logview.py
+
+@pytest.fixture
+def logv():
+    app = load("logview").LogView(backlog=2000)
+    testing.run_frame(app.ctx, app.frame)
+    testing.run_frame(app.ctx, app.frame)
+    return app
+
+
+def test_logview_follows_the_end(logv):
+    last = logv.lines[-1].text
+    assert last in testing.drawn_text(logv.ctx)
+    assert "2,000 of 2,000 lines shown, following" in testing.drawn_text(logv.ctx)
+
+
+def test_logview_poll_reads_and_schedules(logv):
+    n = len(logv.lines)
+    logv._deadline = None
+    logv.poll(logv._last_poll + 1.0)
+    assert len(logv.lines) > n and logv._deadline is not None
+    logv.paused, logv._deadline = True, None
+    n = len(logv.lines)
+    logv.poll(logv._last_poll + 1.0)
+    assert len(logv.lines) == n and logv._deadline is None  # idles while paused
+
+
+def test_logview_space_pauses_unless_typing(logv):
+    key(logv, " ")
+    assert logv.paused
+    key(logv, " ")
+    assert not logv.paused
+    pos = label_pos(logv, "Filter")
+    testing.click(logv.ctx, logv.frame, pos.x + 80, pos.y + 4)
+    assert logv.ctx.editing
+    key(logv, " ")
+    testing.type_text(logv.ctx, logv.frame, "slow query")
+    assert not logv.paused and logv.filter == "slow query"
+    shown = [logv.lines[i].text for i in logv.shown()]
+    assert shown and all("slow query" in t for t in shown)
+
+
+def test_logview_level_key_and_incremental_filter(logv):
+    m = load("logview")
+    key(logv, "1")  # hide DEBUG
+    assert not logv.shown_levels[0]
+    logv.append(m.Synthetic(seed=2).lines(500))
+    full = [i for i, ln in enumerate(logv.lines) if ln.level != 0]
+    assert logv.shown() == full
+
+
+def test_logview_clear_asks_first(logv):
+    key(logv, "k", command=True)
+    assert logv.confirm_clear and logv.lines
+    testing.run_frame(logv.ctx, logv.frame)
+    testing.press(logv.ctx, logv.frame, pymui.Key.RETURN)
+    assert not logv.confirm_clear and logv.lines == [] and logv.counts == [0] * 4
+
+
+def test_logview_file_tail(tmp_path):
+    m = load("logview")
+    path = tmp_path / "app.log"
+    path.write_text("one INFO\ntwo ERR")
+    tail = m.FileTail(path)
+    assert [ln.text for ln in tail.read(0)] == ["one INFO"]  # partial line held back
+    with path.open("a") as f:
+        f.write("OR here\nthree WARN\n")
+    got = tail.read(0)
+    assert [(ln.text, m.LEVELS[ln.level]) for ln in got] == [("two ERROR here", "ERROR"), ("three WARN", "WARN")]
+    path.write_text("new DEBUG\n")  # truncated: read from the start
+    assert [ln.text for ln in tail.read(0)] == ["new DEBUG"]
+
+
+def rgba(c):
+    return (c.r, c.g, c.b, c.a)
+
+
+def test_logview_theme_switch(logv):
+    m = load("logview")
+    seen = []
+    for _ in pymui.themes.THEMES:
+        key(logv, "t", command=True)
+        seen.append(logv.theme)
+        dark = m.LEVEL_COLORS[logv.theme.dark]
+        assert [rgba(c) for c in logv.level_colors] == [rgba(c) for c in dark]
+    assert seen[0] is pymui.themes.LIGHT and seen[-1] is pymui.themes.DARK
+    assert set(map(id, seen)) == set(map(id, pymui.themes.THEMES.values()))
+
+
+def test_demo_theme_buttons():
+    app = load("demo").Demo()
+    run_frames(app, 2)
+    click_label(app, "microui")  # opens the combo
+    click_label(app, "sepia")
+    assert app.theme is pymui.themes.SEPIA
+    assert rgba(app.bg) == pymui.themes.SEPIA.background
+    click_label(app, "sepia")
+    click_label(app, "microui")
+    assert rgba(app.ctx.style.get_color(pymui.ColorIndex.BUTTONFOCUS)) == (115, 115, 115, 255)

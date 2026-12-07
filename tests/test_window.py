@@ -138,3 +138,38 @@ def test_wake_interrupts_wait_from_a_worker_thread(window):
     timer.join()
     assert event is not None
     assert time.monotonic() - start < 2.0
+
+
+def test_read_pixels_returns_frame_top_down(window):
+    ctx = pymui.Context()
+    ctx.set_viewport(320, 240)
+
+    def ui(ctx):
+        with ctx.window("W", 0, 0, 320, 240, Option.NOTITLE | Option.NOFRAME):
+            ctx.draw_rect(Rect(0, 0, 320, 20), pymui.Color(255, 0, 0))
+
+    with ctx:
+        ui(ctx)
+    pymui.render(ctx, pymui.Color(0, 0, 255), present=False)
+    w, h, px = pymui.renderer_read_pixels()
+    pymui.renderer_present()
+    scale = pymui.renderer_get_scale()
+    assert (w, h) == (round(320 * scale), round(240 * scale))
+    assert len(px) == w * h * 4
+
+    def at(x, y):
+        i = (y * w + x) * 4
+        return tuple(px[i : i + 3])
+
+    assert at(w // 2, 2) == (255, 0, 0)  # the red strip is at the top
+
+
+def test_app_run_png_saves_and_quits(tmp_path):
+    from pymui.app import App
+
+    app = App("png", 200, 100, idle_timeout=10)
+    frames = []
+    app.run(lambda ctx: frames.append(1), png=tmp_path / "f.png")
+    assert len(frames) == 3  # PNG_SETTLE_FRAMES, without waiting for input
+    assert (tmp_path / "f.png").read_bytes()[:4] == b"\x89PNG"
+

@@ -4,15 +4,18 @@
 The live feed comes from a worker thread. The app redraws only on input or
 when the thread calls `redraw()`, which wakes the event loop, so it idles at
 no CPU cost between samples.
+
+    python examples/dashboard.py [--png PATH]
 """
 
 from __future__ import annotations
 
+import argparse
 import random
 import threading
 from collections import deque
 
-from pymui import Color, ColorIndex, Option, Rect, renderer_get_text_height, widgets
+from pymui import Color, ColorIndex, Option, Rect, widgets
 from pymui.app import App
 
 ACCENT = Color(90, 160, 230)
@@ -52,11 +55,11 @@ class Dashboard(App):
         while not self._stop.wait(0.25):
             self.tick()
 
-    def run(self, frame=None) -> None:
+    def run(self, frame=None, **kwargs) -> None:
         worker = threading.Thread(target=self._feed_loop, daemon=True)
         worker.start()
         try:
-            super().run(frame)
+            super().run(frame, **kwargs)
         finally:
             self._stop.set()
             worker.join()
@@ -81,7 +84,8 @@ class Dashboard(App):
         ]
         ctx.layout_row([-1], 0)
         ctx.label("Today")
-        ctx.layout_row([150, 150, -1], 80)
+        names = [f"metric{i}" for i in range(len(metrics))]
+        ctx.layout_row([150, 150, -1], widgets.fit_height(ctx, *names))
         for i, (label, value, delta) in enumerate(metrics):
             with ctx.panel(f"metric{i}", Option.NOSCROLL):
                 ctx.layout_row([-1], 0)
@@ -119,20 +123,21 @@ class Dashboard(App):
                 self.rows.sort(key=lambda r: r[self.sort_col], reverse=self.sort_desc)
         ctx.layout_row([-1], -1)
         with ctx.panel("orders"):
-            right = Option.ALIGNRIGHT
-            for region, n, revenue in self.rows:
-                ctx.layout_row(widths, 0)
-                ctx.label(region)
-                ctx.draw_control_text(f"{n:,}", ctx.layout_next(), ColorIndex.TEXT, right)
-                ctx.draw_control_text(f"${revenue:,.0f}", ctx.layout_next(), ColorIndex.TEXT, right)  # fmt: skip
+            # Only the visible rows are laid out; the panel scrolls over all of them.
+            with widgets.rows(ctx, len(self.rows)) as visible:
+                for i in visible:
+                    region, n, revenue = self.rows[i]
+                    ctx.layout_row(widths, 0)
+                    ctx.label(region)
+                    right, text = Option.ALIGNRIGHT, ColorIndex.TEXT
+                    ctx.draw_control_text(f"{n:,}", ctx.layout_next(), text, right)
+                    ctx.draw_control_text(f"${revenue:,.0f}", ctx.layout_next(), text, right)
 
 
 def draw_delta(ctx, delta: str) -> None:
     """Draw a signed change such as "+1.5%", green if it rose, red if it fell."""
-    r = ctx.layout_next()
     color = DOWN if delta.startswith("-") else UP
-    y = r.y + (r.h - renderer_get_text_height()) // 2
-    ctx.draw_text(delta, ctx.vec2(r.x, y), color)
+    ctx.draw_control_text(delta, ctx.layout_next(), color)
 
 
 def bar_chart(ctx, values: list[float], top: float, gap: int = 4) -> None:
@@ -149,5 +154,11 @@ def bar_chart(ctx, values: list[float], top: float, gap: int = 4) -> None:
         ctx.draw_rect(Rect(x, r.y + r.h - h, w, h), ACCENT)
 
 
+def main() -> None:
+    parser = argparse.ArgumentParser(description="A pymui dashboard.")
+    parser.add_argument("--png", help="save one frame to this PNG file and quit")
+    Dashboard().run(png=parser.parse_args().png)
+
+
 if __name__ == "__main__":
-    Dashboard().run()
+    main()

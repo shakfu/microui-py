@@ -1,6 +1,6 @@
 [project]
 name = "microui-py"
-version = "0.3.0"
+version = "0.4.0"
 description = "A cython wrapper for microui"
 readme = "README.md"
 authors = [{ name = "Shakeeb Alireza", email = "shakfu@me.org" }]

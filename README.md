@@ -28,6 +28,22 @@ Note: Earlier iterations of microui-py were created with the intent to contribut
 
 ![screenshot](https://github.com/shakfu/microui-py/blob/main/doc/media/screenshot.png?raw=true)
 
+## Upgrading from 0.3
+
+0.4.0 changes behavior that 0.3 code may rely on. Full list in the [CHANGELOG](CHANGELOG.md).
+
+- Tab stops on every interactive control, not only textboxes, and Return or Space activates the focused one. Forms have more Tab stops.
+
+- Escape closes the open popup and is consumed, so the application no longer sees it while a popup is open.
+
+- Renderers that walk the command list must handle `Command.IMAGE`. `Command.MAX` rose by one.
+
+- `App.step` renders with `present=False`, then calls `renderer_present()`. A replacement for `pymui.app.render` must accept `present`.
+
+- `App` maps horizontal wheel input to horizontal scrolling.
+
+- C code built against the vendored `microui.h` must be rebuilt: `mu_Context` has new fields.
+
 ## Upgrading from 0.2
 
 0.3.0 changes behavior that 0.2 code may rely on. Full list in the [CHANGELOG](CHANGELOG.md).
@@ -325,7 +341,7 @@ if __name__ == "__main__":
 
 `App.run()` blocks until the window closes or `app.quit()` is called. The renderer requests vsync; `App(max_fps=120)` (the default) caps the loop where the driver ignores it. Pass `max_fps=None` to disable the cap. For a custom loop, call `app.step(frame)` per iteration, or use `pymui.render(ctx, bg)` with `renderer_init_window()` directly.
 
-`App(idle_timeout=1.0)` redraws only after input, or once per `idle_timeout` seconds without it. Each input frame is followed by one more, because microui settles hover and popups a frame late. Call `app.redraw()` after changing state from outside the UI.
+`App(idle_timeout=1.0)` redraws only after input, or once per `idle_timeout` seconds without it. Each input frame is followed by one more, because microui settles hover and popups a frame late. Call `app.redraw()` after changing state from outside the UI. `app.redraw_in(seconds)` asks for a frame by a deadline, for animation or delays, without a worker thread.
 
 Other events: override `drop_file(path)` to receive files dropped on the window. `app.focused` tracks window focus. `Event.clicks` is 2 on a double click. `pymui.set_cursor(pymui.Cursor.HAND)` changes the mouse cursor.
 
@@ -447,6 +463,8 @@ def toggle(ctx, name, on):
     return on
 ```
 
+`draw_control_text` takes a `ColorIndex` or a `Color`.
+
 ### Composite Widgets
 
 `pymui.widgets` builds controls that microui lacks from the calls above:
@@ -463,6 +481,39 @@ widgets.progress_bar(ctx, done, 0, total)
 
 The `name` argument is the ID key and popup/panel name; keep it unique within the window. Menus and combo lists open below their button.
 
+Panels and dialogs can size to their content. Each settles one frame after it first appears.
+
+```python
+ctx.layout_row([150, 150], widgets.fit_height(ctx, "left", "right"))
+with ctx.panel("left", pymui.Option.NOSCROLL): ...
+with ctx.panel("right", pymui.Option.NOSCROLL): ...
+
+with widgets.modal(ctx, "Confirm", 260):   # no height: fits its content
+    ...
+```
+
+`widgets.rows` lays out only the visible rows of a long list. Spacers stand in for the rest, so the panel scrolls over the whole list:
+
+```python
+with ctx.panel("log"):
+    with widgets.rows(ctx, len(lines)) as visible:
+        for i in visible:
+            ctx.layout_row([-1], 0)
+            ctx.label(lines[i])
+```
+
+A menu entry is a string, a `MenuItem`, or `None` for a separator. A disabled item is dimmed and cannot be chosen. The shortcut text is a hint only; bind the key with `App.shortcut`.
+
+```python
+from pymui.widgets import MenuItem
+
+widgets.menu_bar(ctx, {"Edit": [
+    MenuItem("Undo", shortcut=shortcut_label("z", COMMAND_MOD), enabled=can_undo),
+    None,
+    MenuItem("Word wrap", checked=wrap),
+]})
+```
+
 ### Keyboard
 
 | Key | Action |
@@ -475,6 +526,15 @@ The `name` argument is the ID key and popup/panel name; keep it unique within th
 
 `ctx.nav_stop(id, rect)` makes a custom control a Tab stop.
 
+`App.shortcut` reads application shortcuts inside `frame()`. It is true once per key press, and its modifiers must match exactly. A shortcut without Ctrl, Alt or Cmd is ignored while a textbox has focus (`ctx.editing`), so typing is not taken as a command.
+
+```python
+from pymui.app import COMMAND_MOD  # Cmd on macOS, Ctrl elsewhere
+
+if app.shortcut("n", COMMAND_MOD):
+    new_document()
+```
+
 ### Scope
 
 pymui targets tools and utility panels. It does not support:
@@ -482,6 +542,11 @@ pymui targets tools and utility panels. It does not support:
 - Screen readers.
 - Right-to-left or complex-script text, and inline IME composition.
 - Multi-line text editing and undo.
+- More than one font size, so no headings.
+- Drawing beyond rectangles, text, icons and images: no lines, arcs or rounded corners.
+- Proportional layout columns; widths are pixels or fill-to-the-right.
+
+The last three would need new microui command types and renderer work. [cui-py](https://github.com/shakfu/cui-py), a binding of the CUI library, covers them.
 
 ## Data Types
 
@@ -572,6 +637,33 @@ colors = [
 ]
 ```
 
+### Themes
+
+A theme sets every style color and the window background. `pymui.themes` has `DARK`, `LIGHT`, `MIDNIGHT` (blue), `FOREST` (green), `SEPIA` (warm light) and `HIGH_CONTRAST` (white on black, yellow titles). `themes.THEMES` maps their names to them; `make demo` shows each one in its Style Editor.
+
+```python
+from pymui import themes
+from pymui.app import App
+
+app = App("Tool", theme=themes.LIGHT)
+app.theme = themes.DARK        # switch at run time; applies to the style and app.bg
+themes.LIGHT.apply(ctx)        # style colors only, for a Context without App
+```
+
+`DARK` is microui's default style except for two button colors: text on microui's focused-button grey has a contrast of 3.8:1, under WCAG AA's 4.5:1. An `App` without a theme keeps microui's colors. Every built-in theme passes 4.5:1 for text on its backgrounds; a test checks this.
+
+Build your own from a full color set, or capture a style you edited:
+
+```python
+import dataclasses
+
+mine = dataclasses.replace(themes.DARK, name="mine",
+                           colors={**themes.DARK.colors, pymui.ColorIndex.BUTTON: (60, 90, 140, 255)})
+mine = themes.Theme.from_context(ctx, "mine", background=app.bg, dark=True)
+```
+
+`theme.dark` tells an application which palette its own colors should use; `examples/logview.py` picks its level colors with it.
+
 ## Building and Development
 
 ### Prerequisites
@@ -648,15 +740,16 @@ pymui/
 |-|-|-|
 | `examples/todo.py` | `make todo` | A usable todo list saved to `~/.pymui-todo.json` |
 | `examples/showcase.py` | `make showcase` | Every feature: widgets, stable IDs, scopes, custom widgets, layout, live guard errors, style editing, TrueType fonts |
-| `examples/demo.py` | `make demo` | Port of microui's C demo |
+| `examples/demo.py` | `make demo` | Port of microui's C demo, with a theme picker in the Style Editor |
 | `examples/hello.py` | `uv run python examples/hello.py` | The smallest app: a label, a checkbox and a counter |
 | `examples/tictactoe.py` | `uv run python examples/tictactoe.py` | Menus and keyboard shortcuts from one action table, a minimax opponent |
 | `examples/dashboard.py` | `uv run python examples/dashboard.py` | Tabs, metric panels, drawn bar charts, a live feed from a worker thread, a sortable 2000-row table |
+| `examples/logview.py` | `uv run python examples/logview.py [--file PATH]` | A live log of 50,000 lines: virtualized rows, filtering, menus with checked and disabled items, shortcuts that yield to the filter box, polling with `redraw_in`, `tail -f` of a file |
 | `examples/desktop_demo.py` | `uv run python examples/desktop_demo.py` | Menu bar, tabs, combo, listbox, progress bar, caret editing, clipboard, images, file drop, idle redraw |
 | `examples/context_manager_demo.py` | `uv run python examples/context_manager_demo.py` | Frame context manager, printed to the console |
 | `examples/window_context_demo.py` | `uv run python examples/window_context_demo.py` | Window context manager, printed to the console |
 
-`tests/test_examples.py` runs the first two headless, so they stay in step with the API.
+`tests/test_examples.py` runs the first seven headless, so they stay in step with the API. `hello.py`, `tictactoe.py`, `dashboard.py` and `logview.py` take `--png PATH` to save one frame and quit.
 
 ## Fonts and Unicode
 
@@ -712,7 +805,10 @@ testing.click(ctx, ui, x, y)             # ui(ctx) builds the frame
 testing.type_text(ctx, ui, "hello")
 testing.press(ctx, ui, pymui.Key.TAB)
 assert "Saved" in testing.drawn_text(ctx)
+assert ctx.overflowed == []              # no NOSCROLL window or panel clipped its content
 ```
+
+Screenshots need a window. `app.run(png="out.png")` builds a few frames, saves the last and quits; the new examples take `--png PATH` for this. `app.screenshot(path)` saves the next frame. For lower-level use, `render(ctx, bg, present=False)`, then `renderer_read_pixels()`, then `renderer_present()`.
 
 See [doc/development.md](doc/development.md) for valgrind, AddressSanitizer and benchmark instructions.
 
@@ -732,13 +828,14 @@ The type stubs in [`src/pymui/pymui.pyi`](src/pymui/pymui.pyi) list every class,
 | Layout | `layout_row`, `layout_width`, `layout_height`, `column`, `layout_set_next`, `layout_next` |
 | IDs | `id_scope`, `push_id`, `pop_id`, `get_id`, `key=` arguments |
 | Custom widgets | `update_control`, `draw_control_frame`, `draw_control_text`, `draw_rect`, `draw_box`, `draw_text`, `draw_icon`, `draw_image`, `image`, `mouse_over` |
-| Composite widgets | `pymui.widgets`: `menu_bar`, `tabs`, `combo`, `listbox`, `progress_bar` |
-| Input state | `hover`, `focus`, `mouse_pos`, `mouse_delta`, `mouse_down`, `mouse_pressed`, `key_down`, `key_pressed` |
+| Composite widgets | `pymui.widgets`: `menu_bar`, `MenuItem`, `tabs`, `combo`, `listbox`, `progress_bar`, `modal`, `tooltip`, `root_window`, `fit_height`, `rows` |
+| Input state | `hover`, `focus`, `editing`, `overflowed`, `mouse_pos`, `mouse_delta`, `mouse_down`, `mouse_pressed`, `key_down`, `key_pressed` |
 | Input | `input_mousemove`, `input_mousedown`, `input_mouseup`, `input_scroll`, `input_keydown`, `input_keyup`, `input_text`, `input_copy`, `input_cut`, `input_paste` |
-| Rendering | `render`, `renderer_init_window`, `renderer_resize`, `renderer_shutdown`, `renderer_get_scale`, `next_command`, `load_font`, `reset_font`, `Image` |
+| Rendering | `render`, `renderer_init_window`, `renderer_resize`, `renderer_shutdown`, `renderer_get_scale`, `renderer_read_pixels`, `next_command`, `load_font`, `reset_font`, `Image` |
 | Events | `poll_event`, `wait_event`, `Event`, `EventType`, `Mod` |
 | Desktop | `get_clipboard_text`, `set_clipboard_text`, `set_cursor`, `Cursor` |
-| App | `pymui.app.App`: `frame`, `run`, `step`, `quit`, `redraw`, `drop_file`, `handle_event` |
+| Themes | `pymui.themes`: `Theme`, `DARK`, `LIGHT`, `MIDNIGHT`, `FOREST`, `SEPIA`, `HIGH_CONTRAST`, `THEMES`, `Theme.apply`, `Theme.from_context` |
+| App | `pymui.app.App`: `frame`, `run`, `step`, `quit`, `redraw`, `redraw_in`, `theme`, `shortcut`, `screenshot`, `drop_file`, `handle_event`; `shortcut_label`, `write_png` |
 | Testing | `pymui.testing`: `run_frame`, `commands`, `drawn_text`, `click`, `press`, `type_text`, `sdl_event` |
 
 ### Result Flags

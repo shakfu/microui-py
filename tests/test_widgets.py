@@ -5,7 +5,7 @@ import gc
 import pytest
 
 import pymui
-from pymui import Mouse, Rect, Result, Vec2
+from pymui import Mouse, Rect, Result, Vec2, testing
 
 ABS = 0  # layout_set_next: absolute screen coordinates
 
@@ -447,3 +447,31 @@ def test_layout_row_width_limit():
             ctx.layout_row([1] * 16, 0)
             with pytest.raises(ValueError):
                 ctx.layout_row([1] * 17, 0)
+
+
+def test_draw_control_text_accepts_color():
+    ctx = pymui.Context()
+    style_text = ctx.style.get_color(pymui.ColorIndex.TEXT)
+
+    def ui(ctx):
+        with ctx.window("W", 0, 0, 200, 100):
+            r = ctx.layout_next()
+            ctx.draw_control_text("custom", r, pymui.Color(1, 2, 3), pymui.Option.ALIGNRIGHT)
+            ctx.draw_control_text("indexed", r, pymui.ColorIndex.TEXT, pymui.Option.ALIGNRIGHT)
+
+    cmds = testing.run_frame(ctx, ui)
+    text = {c.text: c for c in cmds if isinstance(c, pymui.TextCommand)}
+    assert (text["custom"].color.r, text["custom"].color.g, text["custom"].color.b) == (1, 2, 3)
+    assert text["indexed"].color.r == style_text.r
+    assert ctx.style.get_color(pymui.ColorIndex.TEXT).r == style_text.r  # style restored
+    # Right-aligned like any control text: both end at the same x.
+    w = pymui.renderer_get_text_width
+    assert text["custom"].pos.x + w("custom") == text["indexed"].pos.x + w("indexed")
+
+
+def test_draw_control_text_rejects_bad_index():
+    ctx = pymui.Context()
+    with pytest.raises(IndexError):
+        with ctx:
+            with ctx.window("W", 0, 0, 100, 100):
+                ctx.draw_control_text("x", ctx.layout_next(), 99)

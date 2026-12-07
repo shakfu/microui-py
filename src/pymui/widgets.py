@@ -20,16 +20,19 @@ from __future__ import annotations
 
 from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 
 from .pymui import (
     Color,
     ColorIndex,
     Context,
+    Icon,
     Key,
     Mouse,
     Option,
     Rect,
     clamp,
+    renderer_get_text_height,
     renderer_get_text_width,
 )
 
@@ -181,10 +184,33 @@ def combo(
     return changed, index
 
 
+@dataclass(frozen=True)
+class MenuItem:
+    """A `menu_bar` entry. A plain string is an enabled item with no hint.
+
+    `shortcut` is hint text drawn at the right, such as
+    `app.shortcut_label("n", COMMAND_MOD)`; it does not bind the key.
+    `checked` is None for an item without a check mark.
+    """
+
+    label: str
+    shortcut: str = ""
+    checked: bool | None = None
+    enabled: bool = True
+
+
+MenuEntry = str | MenuItem | None  # None draws a separator
+
+SEPARATOR_H = 5
+
+
 def menu_bar(
-    ctx: Context, menus: Mapping[str, Sequence[str]], name: str = "menu"
+    ctx: Context, menus: Mapping[str, Sequence[MenuEntry]], name: str = "menu"
 ) -> tuple[str, str] | None:
-    """Row of menu buttons with dropdowns; return (menu, item) when an item is chosen."""
+    """Row of menu buttons with dropdowns; return (menu, label) when an item is chosen.
+
+    Disabled items are dimmed, cannot be chosen and are not Tab stops.
+    """
     titles = list(menus)
     ctx.layout_row([_text_w(ctx, [t]) for t in titles], 0)
     for title in titles:
@@ -195,11 +221,54 @@ def menu_bar(
     for title in titles:
         with ctx.popup(f"{name}/{title}") as is_open:
             if is_open:
-                ctx.layout_row([_text_w(ctx, menus[title])], 0)
-                for item in menus[title]:
-                    if _item(ctx, item, f"{name}/{title}/{item}")[0]:
-                        chosen = (title, item)
-                        _close_current(ctx)
+                items = [MenuItem(e) if isinstance(e, str) else e for e in menus[title]]
+                if (label := _menu(ctx, f"{name}/{title}", items)) is not None:
+                    chosen = (title, label)
+                    _close_current(ctx)
+    return chosen
+
+
+def _menu(ctx: Context, key: str, items: Sequence[MenuItem | None]) -> str | None:
+    """Draw one dropdown; return the label of the chosen item, if any."""
+    entries = [e for e in items if e is not None]
+    pad = ctx.style.padding
+    check_w = (
+        renderer_get_text_height() if any(e.checked is not None for e in entries) else 0
+    )
+    label_w = max((renderer_get_text_width(e.label) for e in entries), default=0)
+    hint_w = max((renderer_get_text_width(e.shortcut) for e in entries), default=0)
+    gap = 3 * pad if hint_w else 0
+    width = check_w + label_w + gap + hint_w + 2 * pad + 2
+    style = ctx.style
+    text = style.get_color(ColorIndex.TEXT)
+    dim = Color(text.r, text.g, text.b, 100)
+    chosen = None
+    for entry in items:
+        if entry is None:
+            ctx.layout_row([width], SEPARATOR_H)
+            r = ctx.layout_next()
+            ctx.draw_rect(
+                Rect(r.x + pad, r.y + r.h // 2, r.w - 2 * pad, 1),
+                style.get_color(ColorIndex.BORDER),
+            )
+            continue
+        ctx.layout_row([width], 0)
+        if entry.enabled:
+            clicked, r = _item(ctx, "", f"{key}/{entry.label}")
+            if clicked:
+                chosen = entry.label
+            color = text
+        else:
+            r, color = ctx.layout_next(), dim
+        y = r.y + (r.h - renderer_get_text_height()) // 2
+        if entry.checked:
+            ctx.draw_icon(Icon.CHECK, Rect(r.x + pad, r.y, check_w, r.h), color)
+        ctx.draw_text(entry.label, ctx.vec2(r.x + pad + check_w, y), color)
+        if entry.shortcut:
+            hx = r.x + r.w - pad - renderer_get_text_width(entry.shortcut)
+            ctx.draw_text(
+                entry.shortcut, ctx.vec2(hx, y), color if entry.enabled else dim
+            )
     return chosen
 
 
@@ -224,12 +293,18 @@ def root_window(ctx: Context, name: str = "root") -> Generator[None, None, None]
 
 @contextmanager
 def modal(
-    ctx: Context, title: str, width: int, height: int, dim: Color | None = None
+    ctx: Context,
+    title: str,
+    width: int,
+    height: int | None = None,
+    dim: Color | None = None,
 ) -> Generator[None, None, None]:
     """Centered dialog that blocks input to everything else and confines Tab.
 
     Call at the top level of the frame, after other windows, on each frame the
-    dialog shows. The application decides when to stop calling it.
+    dialog shows. The application decides when to stop calling it. With
+    `height` None the dialog fits last frame's content, so it takes its
+    height one frame after it opens.
     """
     w, h = _viewport(ctx)
     backdrop = f"{title}/backdrop"
@@ -244,8 +319,11 @@ def modal(
     ctx.get_container(backdrop).rect = Rect(0, 0, w, h)
     with ctx.window(backdrop, 0, 0, w, h, opt):
         ctx.draw_rect(Rect(0, 0, w, h), dim if dim is not None else Color(0, 0, 0, 128))
-    width, height = min(width, w), min(height, h)
     cnt = ctx.get_container(title)
+    if height is None:
+        style = ctx.style
+        height = cnt.content_size.y + 2 * style.padding + style.title_height
+    width, height = min(width, w), min(height, h)
     ctx.bring_to_front(cnt)
     cnt.rect = Rect((w - width) // 2, (h - height) // 2, width, height)
     with ctx.window(
@@ -253,6 +331,46 @@ def modal(
     ):
         with ctx.focus_trap():
             yield
+
+
+def fit_height(ctx: Context, *names: str) -> int:
+    """Row height that fits the tallest of panels `names`, from last frame's content.
+
+    Pass it to `layout_row` before the panels. A panel not yet drawn counts as
+    empty, so the row settles one frame after it first appears.
+    """
+    pad = 2 * ctx.style.padding
+    return max((ctx.get_container(n).content_size.y + pad for n in names), default=pad)
+
+
+@contextmanager
+def rows(ctx: Context, count: int, height: int = 0) -> Generator[range, None, None]:
+    """Inside a panel, yield the indices of the visible rows among `count`.
+
+    Lay out and draw exactly those rows, one `layout_row(widths, height)` each.
+    Spacers stand in for the rest, so the panel scrolls over all `count`.
+    `height` 0 means the default control height. Set the panel's `scroll`
+    after this block, not before: microui clamps it only on the next frame.
+    """
+    cnt = ctx.get_current_container()
+    if cnt is None:
+        raise RuntimeError("rows() must be called inside a window or panel")
+    style = ctx.style
+    row_h = height or style.size.y + 2 * style.padding
+    pitch = row_h + style.spacing
+    top = cnt.scroll.y - style.padding
+    first = min(max(top // pitch, 0), count)
+    last = min(max((top + cnt.body.h) // pitch + 1, first), count)
+    _skip(ctx, first, pitch)
+    yield range(first, last)
+    _skip(ctx, count - last, pitch)
+
+
+def _skip(ctx: Context, n: int, pitch: int) -> None:
+    """Advance the layout by `n` rows of `pitch` without drawing."""
+    if n > 0:
+        ctx.layout_row([-1], n * pitch - ctx.style.spacing)
+        ctx.layout_next()
 
 
 def tooltip(ctx: Context, text: str) -> None:

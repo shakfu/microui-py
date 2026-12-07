@@ -554,6 +554,8 @@ cdef class Context:
     cdef mu_Id _nav_scroll   # stop to scroll into view when next reached
     cdef bint _nav_trapped
     cdef list _frame_images  # Images drawn this frame, kept alive until render
+    cdef list _containers    # (name, opt) of each open window/panel, innermost last
+    cdef list _overflowed    # NOSCROLL containers whose content did not fit
 
     def __cinit__(self, *args, **kwargs):
         # Allocated here, not in __init__, so no instance has a NULL ptr.
@@ -573,6 +575,8 @@ cdef class Context:
         self._pending_text = b""
         self._focus_order = []
         self._frame_images = []
+        self._containers = []
+        self._overflowed = []
 
     def __dealloc__(self):
         if self.ptr is not NULL:
@@ -730,6 +734,8 @@ cdef class Context:
         self.ptr.nav_activate = (self._nav if self.ptr.key_pressed & (MU_KEY_RETURN | MU_KEY_SPACE)
                                  else 0)
         self._frame_images = []
+        self._containers = []
+        self._overflowed = []
         self._flush_text()
 
     def end(self):
@@ -1289,11 +1295,31 @@ cdef class Context:
         cdef int res = mu_begin_window_ex(self.ptr, btitle, rect.to_c(), opt)
         if res:
             self._open("window")
+            self._containers.append((title, opt))
         return res
 
     def end_window(self):
         self._close("window")
+        cdef mu_Container* cnt = mu_get_current_container(self.ptr)
         mu_end_window(self.ptr)
+        self._check_overflow(cnt)
+
+    cdef _check_overflow(self, mu_Container* cnt):
+        """Record a NOSCROLL container whose content exceeds its body, by
+        the test microui uses to show scrollbars."""
+        name, opt = self._containers.pop()
+        if not opt & MU_OPT_NOSCROLL or opt & MU_OPT_AUTOSIZE:
+            return
+        cdef int pad = self.ptr.style.padding * 2
+        if (cnt.content_size.x + pad > cnt.body.w
+                or cnt.content_size.y + pad > cnt.body.h):
+            self._overflowed.append(name)
+
+    @property
+    def overflowed(self):
+        """Names of NOSCROLL windows and panels whose content did not fit, in
+        the last frame. Their excess is clipped. AUTOSIZE windows are skipped."""
+        return list(self._overflowed)
 
     def window(self, str title, int x, int y, int w, int h, int opt=0):
         """`with ctx.window(title, x, y, w, h) as win:` -- check `win.is_open`."""
@@ -1335,10 +1361,13 @@ cdef class Context:
         self._require_pool_slot(self.ptr.container_pool, MU_CONTAINERPOOL_SIZE, wid, "containers")
         mu_begin_panel_ex(self.ptr, bname, opt)
         self._open("panel")
+        self._containers.append((name, opt))
 
     def end_panel(self):
         self._close("panel")
+        cdef mu_Container* cnt = mu_get_current_container(self.ptr)
         mu_end_panel(self.ptr)
+        self._check_overflow(cnt)
 
     def get_current_container(self):
         """Innermost open window/panel/popup, or None."""
@@ -1451,14 +1480,24 @@ cdef class Context:
         self._reserve()
         mu_draw_control_frame(self.ptr, id, rect.to_c(), colorid, opt)
 
-    def draw_control_text(self, str text, Rect rect, int colorid, int opt=0):
-        """Draw text clipped and aligned within `rect`."""
-        if not 0 <= colorid < MU_COLOR_MAX:
+    def draw_control_text(self, str text, Rect rect, colorid, int opt=0):
+        """Draw text clipped and aligned within `rect`, in a `ColorIndex` or a `Color`."""
+        cdef bint custom = isinstance(colorid, Color)
+        cdef int index = MU_COLOR_TEXT if custom else colorid
+        cdef mu_Color saved
+        if not 0 <= index < MU_COLOR_MAX:
             raise IndexError("Color index out of range")
         cdef bytes btext = text.encode('utf-8')
         self._require_clip()
         self._reserve(0, 1, 0, 0, 0, len(btext))
-        mu_draw_control_text(self.ptr, btext, rect.to_c(), colorid, opt)
+        if custom:
+            # microui aligns by style; the command keeps its own copy of the color.
+            saved = self.ptr.style.colors[index]
+            self.ptr.style.colors[index] = (<Color>colorid).to_c()
+            mu_draw_control_text(self.ptr, btext, rect.to_c(), index, opt)
+            self.ptr.style.colors[index] = saved
+        else:
+            mu_draw_control_text(self.ptr, btext, rect.to_c(), index, opt)
 
     # ------------------------------------------------------------------
     # Commands (after end())
@@ -1516,6 +1555,16 @@ cdef class Context:
     def focus(self) -> int:
         """ID of the focused control, or 0."""
         return self.ptr.focus
+
+    @property
+    def editing(self) -> bool:
+        """True while a textbox has keyboard focus."""
+        return self.ptr.focus != 0 and self.ptr.focus == self.ptr.caret_id
+
+    @property
+    def frame(self) -> int:
+        """Frame counter: `begin()` increments it."""
+        return self.ptr.frame
 
     @property
     def last_id(self) -> int:
@@ -2486,10 +2535,12 @@ def _translate_sdl_event(str kind, int a=0, int b=0, int c=0, bytes text=b"", in
     return _translate(&e)
 
 
-def render(Context ctx, Color bg=None):
+def render(Context ctx, Color bg=None, bint present=True):
     """Clear to `bg` (if given), draw `ctx`'s command list, and present.
 
     Iterates commands in C, so no per-command Python objects are created.
+    With `present=False`, call `renderer_read_pixels()` and then
+    `renderer_present()`: the frame is unreadable after it is presented.
 
     Raises:
         RuntimeError: If no renderer window exists.
@@ -2511,7 +2562,8 @@ def render(Context ctx, Color bg=None):
             r_draw_image(cmd.image.id, cmd.image.rect, cmd.image.color)
         elif cmd.type == MU_COMMAND_CLIP:
             r_set_clip_rect(cmd.clip.rect)
-    r_present()
+    if present:
+        r_present()
 
 def renderer_draw_rect(Rect rect, Color color):
     """Queue a filled rectangle."""
@@ -2549,6 +2601,23 @@ def renderer_clear(Color color):
 def renderer_present():
     _require_window()
     r_present()
+
+def renderer_read_pixels():
+    """Return (width, height, rgba) of the frame drawn but not yet presented.
+
+    Sizes are in device pixels (see `renderer_get_scale`); rows run top to bottom.
+
+    Raises:
+        RuntimeError: If no renderer window exists or GL cannot read the frame.
+    """
+    _require_window()
+    cdef int w = 0, h = 0
+    r_get_drawable_size(&w, &h)
+    buf = bytearray(w * h * 4)
+    cdef unsigned char[::1] view = buf
+    if w <= 0 or h <= 0 or r_read_pixels(&view[0]) != 0:
+        raise RuntimeError("cannot read the frame")
+    return w, h, bytes(buf)
 
 def load_font(source, float size=16.0):
     """Render and measure all text with a TrueType/OpenType font.

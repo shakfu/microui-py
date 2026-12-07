@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
-"""Port of microui's SDL demo (microui/sdl/demo/main.c) to pymui.app.App."""
+"""Port of microui's SDL demo (microui/sdl/demo/main.c) to pymui.app.App.
+
+The Style Editor adds a theme combo: microui's default style, captured with
+`Theme.from_context`, and every theme in `themes.THEMES`. The sliders then
+edit the applied theme's colors.
+"""
 
 import sys
 
-from pymui import ColorIndex, Option, Rect, Result, Vec2
+from pymui import ColorIndex, Option, Rect, Result, Vec2, themes, widgets
 from pymui.app import App
 
 COLORS = [
@@ -31,6 +36,8 @@ class Demo(App):
         self.log_updated = False
         self.checks = [1, 0, 1]
         self.input = ""
+        microui = themes.Theme.from_context(self.ctx, "microui", self.bg, dark=True)
+        self.themes = {"microui": microui, **themes.THEMES}
 
     def write_log(self, text):
         self.log.append(text)
@@ -157,6 +164,13 @@ class Demo(App):
         with ctx.window("Style Editor", 350, 250, 300, 240) as w:
             if not w.is_open:
                 return
+            ctx.layout_row([80, -1], 0)
+            ctx.label("theme:")
+            names = list(self.themes)
+            current = names.index(self.theme.name) if self.theme else 0
+            changed, i = widgets.combo(ctx, "theme", names, current)
+            if changed:
+                self.theme = self.themes[names[i]]
             sw = int(ctx.get_current_container().body.w * 0.14)
             ctx.layout_row([80, sw, sw, sw, sw, -1], 0)
             style = ctx.style

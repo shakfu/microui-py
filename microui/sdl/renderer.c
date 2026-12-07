@@ -1,3 +1,4 @@
+#include <string.h>
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_opengl.h>
 #include "renderer.h"
@@ -515,6 +516,39 @@ void r_clear(mu_Color clr) {
 void r_present(void) {
   flush();
   SDL_GL_SwapWindow(window);
+}
+
+
+void r_get_drawable_size(int *w, int *h) {
+  *w = gl_context ? fb_w : 0;
+  *h = gl_context ? fb_h : 0;
+}
+
+
+/* Copy the back buffer, top row first, into `out` (fb_w * fb_h * 4 bytes).
+   Call before r_present: the back buffer is undefined after a swap. */
+int r_read_pixels(unsigned char *out) {
+  int row = fb_w * 4, y;
+  unsigned char tmp[4096];
+  if (!gl_context || !out) { return -1; }
+  flush();
+  while (glGetError() != GL_NO_ERROR) {}  /* drop stale errors */
+  glPixelStorei(GL_PACK_ALIGNMENT, 1);
+  glReadBuffer(GL_BACK);
+  glReadPixels(0, 0, fb_w, fb_h, GL_RGBA, GL_UNSIGNED_BYTE, out);
+  if (glGetError() != GL_NO_ERROR) { return -1; }
+  /* GL rows run bottom-up */
+  for (y = 0; y < fb_h / 2; y++) {
+    unsigned char *a = out + y * row, *b = out + (fb_h - 1 - y) * row;
+    int off, n;
+    for (off = 0; off < row; off += n) {
+      n = row - off < (int) sizeof(tmp) ? row - off : (int) sizeof(tmp);
+      memcpy(tmp, a + off, n);
+      memcpy(a + off, b + off, n);
+      memcpy(b + off, tmp, n);
+    }
+  }
+  return 0;
 }
 
 

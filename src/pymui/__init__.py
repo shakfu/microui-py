@@ -60,6 +60,7 @@ from .pymui import (
     renderer_set_clip_rect,
     renderer_clear,
     renderer_present,
+    renderer_read_pixels,
     renderer_get_scale,
 )
 
@@ -125,5 +126,6 @@ __all__ = [
     "renderer_set_clip_rect",
     "renderer_clear",
     "renderer_present",
+    "renderer_read_pixels",
     "renderer_get_scale",
 ]

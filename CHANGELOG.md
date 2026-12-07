@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.4.0]
+
 ### Added
 
 - `Key.ESCAPE`, `DELETE`, `LEFT`, `RIGHT`, `UP`, `DOWN`, `HOME`, `END` and `TAB`. SDL key events map to them, so applications can test `ctx.key_pressed` instead of raw keycodes.
@@ -33,6 +35,26 @@
 - `widgets.root_window`, `widgets.modal`, `widgets.tooltip`. `ctx.set_viewport()` gives microui the OS window size; `App` calls it. `ContainerWrapper.zindex` is writable, and `ctx.last_rect` is readable.
 
 - `pymui.wake()` and `EventType.WAKE` interrupt `wait_event()` from any thread. `App.redraw()` uses it on worker threads.
+
+- Screenshots: `renderer_read_pixels()` returns the frame drawn by `render(..., present=False)`. `App.run(png=path)` saves one frame and quits, and `App.screenshot(path)` saves the next. `pymui.app.write_png` uses only `zlib`, so there is no new dependency.
+
+- `App.shortcut(key, mod)`, read inside `frame()`, is true once per key press. Without Ctrl, Alt or Cmd it is ignored while a textbox has focus (`ctx.editing`), so typed digits reach the textbox. A shortcut that dropped its text event was the alternative, but it would take text from the textbox whenever a frame asked for that key. `pymui.app.shortcut_label` formats menu hints.
+
+- `widgets.MenuItem`: menu entries with a shortcut hint, a check mark, or a disabled state. `None` in a menu draws a separator. Plain strings still work.
+
+- `ctx.overflowed` names the `NOSCROLL` windows and panels whose content was clipped in the last frame, using microui's scrollbar test. Before this, a panel too short for its rows dropped the extra rows silently.
+
+- `App.redraw_in(seconds)` ends the idle wait by a deadline, so animation and delays need no worker thread. The earliest request wins.
+
+- `draw_control_text` takes a `Color` as well as a `ColorIndex`.
+
+- `widgets.fit_height(ctx, *names)` gives a row height that fits panels' content, and `widgets.modal` fits its content when `height` is omitted. Both use last frame's content size, so they settle one frame late, as microui's `AUTOSIZE` windows do.
+
+- `widgets.rows(ctx, count)` yields the visible row indices of a long list inside a panel, with spacers for the rest. In `dashboard.py` it lays out about 20 of the 2000 order rows per frame.
+
+- `pymui.themes`: `Theme`, with built-in `DARK`, `LIGHT`, `MIDNIGHT`, `FOREST`, `SEPIA` and `HIGH_CONTRAST`. `App(theme=...)` and `app.theme = ...` set the style colors and `App.bg`. A theme sets every `ColorIndex`, and `Theme.dark` lets applications choose their own palette. `DARK` is microui's default style except for `BUTTONFOCUS` (115 to 100) and `BUTTONHOVER` (95 to 87): text on the old focus grey had a contrast of 3.8:1, under WCAG AA's 4.5:1. An `App` without a theme keeps microui's colors. `logview.py` has a Theme menu, the `demo.py` Style Editor has a theme picker, and `hello.py` and `logview.py` take `--theme`.
+
+- `examples/logview.py`: a live, filtered log that uses the additions above. `pymui.app.shortcut_label` names Space, Tab, Return, Escape, Backspace and Delete.
 
 - Examples `hello.py`, `tictactoe.py` and `dashboard.py`, after cui-py's. `dashboard.py` feeds a chart from a worker thread through `App.redraw()`, so it idles between samples.
 
@@ -75,6 +97,8 @@
 - The vendored microui has more pymui patches: textbox editing, caret and selection fields in `mu_Context`, and `MU_COMMAND_IMAGE`. C code built against `microui.h` must be rebuilt.
 
 - `twine` is a dev dependency, for `make check` and `make publish-test`.
+
+- `App.step` renders with `present=False` and then calls `renderer_present()`. Code that replaces `pymui.app.render` must accept `present`.
 
 - `make build` recompiles only changed files, and `make test` builds first. The build dir persists, and builds skip isolation, which would clear it. Cython and scikit-build-core are dev dependencies for that.
 
