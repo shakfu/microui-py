@@ -48,4 +48,4 @@ Tools and utility panels. `README.md` lists what is out of scope. Tier 3 needs r
 
 ## Tooling
 
-`make test` does not rebuild a stale extension. It failed on import until `uv pip install -e .` ran.
+- [x] `make test` does not rebuild a stale extension. It failed on import until `uv pip install -e .` ran. `make test` now runs an incremental `make build` first.

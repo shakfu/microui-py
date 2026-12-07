@@ -649,6 +649,9 @@ pymui/
 | `examples/todo.py` | `make todo` | A usable todo list saved to `~/.pymui-todo.json` |
 | `examples/showcase.py` | `make showcase` | Every feature: widgets, stable IDs, scopes, custom widgets, layout, live guard errors, style editing, TrueType fonts |
 | `examples/demo.py` | `make demo` | Port of microui's C demo |
+| `examples/hello.py` | `uv run python examples/hello.py` | The smallest app: a label, a checkbox and a counter |
+| `examples/tictactoe.py` | `uv run python examples/tictactoe.py` | Menus and keyboard shortcuts from one action table, a minimax opponent |
+| `examples/dashboard.py` | `uv run python examples/dashboard.py` | Tabs, metric panels, drawn bar charts, a live feed from a worker thread, a sortable 2000-row table |
 | `examples/desktop_demo.py` | `uv run python examples/desktop_demo.py` | Menu bar, tabs, combo, listbox, progress bar, caret editing, clipboard, images, file drop, idle redraw |
 | `examples/context_manager_demo.py` | `uv run python examples/context_manager_demo.py` | Frame context manager, printed to the console |
 | `examples/window_context_demo.py` | `uv run python examples/window_context_demo.py` | Window context manager, printed to the console |
@@ -776,8 +779,8 @@ pymui.Option.EXPANDED      # Header is expanded
 # Make sure you've built the project
 make build
 
-# Check that build artifacts exist
-ls src/pymui/pymui.*.so
+# Check which extension Python imports
+uv run python -c "import pymui.pymui as m; print(m.__file__)"
 ```
 
 **`RuntimeError` or `DuplicateIDError` from a widget call**: pymui checks microui's preconditions and raises instead of letting microui abort. See [Errors Instead of Aborts](#errors-instead-of-aborts).

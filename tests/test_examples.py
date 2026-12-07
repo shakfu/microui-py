@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,7 @@ EXAMPLES = Path(__file__).parent.parent / "examples"
 def load(name):
     spec = importlib.util.spec_from_file_location(name, EXAMPLES / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module  # dataclasses look up their module here
     spec.loader.exec_module(module)
     return module
 
@@ -195,3 +197,100 @@ def test_todo_long_text_gets_tooltip(todo):
     testing.run_frame(todo.ctx, todo.frame)
     testing.run_frame(todo.ctx, todo.frame)
     assert testing.drawn_text(todo.ctx).count(long.strip()) == 2
+
+
+# examples/hello.py
+
+def test_hello_counts_clicks():
+    app = load("hello").Hello()
+    testing.run_frame(app.ctx, app.frame)
+    click_label(app, "Click me")
+    click_label(app, "Click me")
+    assert app.clicks == 2
+    assert "Clicked 2 times" in testing.drawn_text(app.ctx)
+
+
+# examples/tictactoe.py
+
+KMOD_COMMAND = 0x0400 if sys.platform == "darwin" else 0x0040  # SDL LGUI / LCTRL
+
+
+@pytest.fixture
+def ttt():
+    app = load("tictactoe").TicTacToe()
+    testing.run_frame(app.ctx, app.frame)
+    return app
+
+
+def key(app, char, command=False):
+    app.handle_event(testing.sdl_event("keydown", ord(char), KMOD_COMMAND if command else 0))
+    testing.run_frame(app.ctx, app.frame)
+
+
+def test_tictactoe_digit_plays_and_computer_replies(ttt):
+    key(ttt, "5")
+    assert ttt.board[4] == "X" and ttt.board.count("O") == 1
+    key(ttt, "5")  # occupied: no move
+    assert len(ttt.history) == 2
+
+
+def test_tictactoe_command_shortcuts(ttt):
+    key(ttt, "5")
+    key(ttt, "z", command=True)
+    assert ttt.history == []
+    key(ttt, "1")
+    key(ttt, "n", command=True)
+    assert ttt.board == "." * 9
+    key(ttt, "n")  # without the modifier: not a shortcut
+    assert ttt.board == "." * 9
+
+
+def test_tictactoe_menu_switches_mode_and_hides_disabled(ttt):
+    click_label(ttt, "Players")
+    assert "Computer plays first" in " ".join(testing.drawn_text(ttt.ctx))
+    click_label(ttt, "[ ] Two players")
+    assert not ttt.vs_computer
+    click_label(ttt, "Players")
+    assert "Computer plays first" not in " ".join(testing.drawn_text(ttt.ctx))
+    assert "Two players" in testing.drawn_text(ttt.ctx)
+
+
+def test_tictactoe_win_is_scored(ttt):
+    ttt.set_mode(False, False)
+    for square in "14253":
+        key(ttt, square)
+    assert ttt.status == "X wins" and ttt.score["X"] == 1
+    assert not ttt.can_undo
+
+
+def test_tictactoe_perfect_play_draws():
+    m = load("tictactoe")
+    board, me = m.EMPTY, "X"
+    while m.winning_line(board) is None and "." in board:
+        i = m.best_move(board, me)[1]
+        board, me = board[:i] + me + board[i + 1 :], "O" if me == "X" else "X"
+    assert m.winning_line(board) is None and "." not in board
+
+
+# examples/dashboard.py
+
+def test_dashboard_tick_appends_and_requests_redraw():
+    app = load("dashboard").Dashboard()
+    app._redraw = False
+    before = list(app.feed)
+    app.tick()
+    assert list(app.feed)[:-1] == before[1:] and 0 <= app.feed[-1] <= 100
+    assert app._redraw
+    run_frames(app, 2)
+
+
+def test_dashboard_header_sorts_orders():
+    app = load("dashboard").Dashboard()
+    app.tab = 1
+    testing.run_frame(app.ctx, app.frame)
+    click_label(app, "Orders")
+    orders = [r[1] for r in app.rows]
+    assert orders == sorted(orders)
+    click_label(app, "Orders  ^")
+    assert [r[1] for r in app.rows] == sorted(orders, reverse=True)
+    assert "Orders  v" in testing.drawn_text(app.ctx)

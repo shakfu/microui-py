@@ -134,7 +134,11 @@ class App:
             ctx.input_mousedown(event.x, event.y, event.button)
         elif t == EventType.MOUSEUP and event.button:
             ctx.input_mouseup(event.x, event.y, event.button)
-        elif t == EventType.KEYDOWN and event.mod & COMMAND_MOD and event.keycode in _CLIPBOARD:
+        elif (
+            t == EventType.KEYDOWN
+            and event.mod & COMMAND_MOD
+            and event.keycode in _CLIPBOARD
+        ):
             _CLIPBOARD[event.keycode](ctx)
         elif t == EventType.KEYDOWN and event.key:
             ctx.input_keydown(event.key)

@@ -18,6 +18,9 @@ ninja.make-fallback = false
 wheel.packages = ["src/pymui"]
 # abi3 wheel on 3.12+; older interpreters build a version-specific wheel.
 wheel.py-api = "cp312"
+# Kept between builds so `make build` recompiles only what changed. Needs the
+# Makefile's non-isolated builds: an isolated build clears it.
+build-dir = "build/{wheel_tag}"
 
 [build-system]
 build-backend = "scikit_build_core.build"
@@ -25,6 +28,9 @@ requires = ["scikit-build-core>=0.11", "cython>=3.1"]
 
 [dependency-groups]
 dev = [
+    # The build requirements, so `make build` can skip build isolation.
+    "cython>=3.1",
+    "scikit-build-core>=0.11",
     "pytest>=8.4.1",
     "hypothesis>=6.0.0",
     "psutil>=5.9.0",

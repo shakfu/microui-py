@@ -18,7 +18,7 @@ within the enclosing window.
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
 
 from .pymui import (
@@ -34,8 +34,15 @@ from .pymui import (
 )
 
 
-def _item(ctx: Context, label: str, key: str, selected: bool = False,
-          framed: bool = False, center: bool = False, stop: bool = True) -> tuple[bool, Rect]:
+def _item(
+    ctx: Context,
+    label: str,
+    key: str,
+    selected: bool = False,
+    framed: bool = False,
+    center: bool = False,
+    stop: bool = True,
+) -> tuple[bool, Rect]:
     """Clickable cell; return (clicked, rect). Mirrors mu_button_ex's input logic.
 
     `stop` makes it a Tab stop that Return and Space activate.
@@ -51,7 +58,9 @@ def _item(ctx: Context, label: str, key: str, selected: bool = False,
         ctx.draw_control_frame(wid, r, ColorIndex.BUTTON)
     elif ctx.hover == wid:
         ctx.draw_rect(r, style.get_color(ColorIndex.BUTTONHOVER))
-    ctx.draw_control_text(label, r, ColorIndex.TEXT, Option.ALIGNCENTER if center else 0)
+    ctx.draw_control_text(
+        label, r, ColorIndex.TEXT, Option.ALIGNCENTER if center else 0
+    )
     if stop and ctx.nav_stop(wid, r):
         clicked = True
     return clicked, r
@@ -74,22 +83,31 @@ def _open_below(ctx: Context, name: str, r: Rect) -> None:
     ctx.get_container(name).rect = Rect(r.x, r.y + r.h, max(r.w, 1), 1)
 
 
-def progress_bar(ctx: Context, value: float, low: float = 0.0, high: float = 1.0,
-                 text: str | None = None) -> None:
+def progress_bar(
+    ctx: Context,
+    value: float,
+    low: float = 0.0,
+    high: float = 1.0,
+    text: str | None = None,
+) -> None:
     """Draw a bar filled to `value` in [low, high], labelled with `text` or a percentage."""
     r = ctx.layout_next()
     style = ctx.style
     frac = clamp((value - low) / (high - low), 0.0, 1.0) if high != low else 0.0
     ctx.draw_rect(r, style.get_color(ColorIndex.BASE))
-    ctx.draw_rect(Rect(r.x, r.y, int(r.w * frac), r.h), style.get_color(ColorIndex.BUTTONFOCUS))
+    ctx.draw_rect(
+        Rect(r.x, r.y, int(r.w * frac), r.h), style.get_color(ColorIndex.BUTTONFOCUS)
+    )
     if style.get_color(ColorIndex.BORDER).a:
         ctx.draw_box(r, style.get_color(ColorIndex.BORDER))
-    ctx.draw_control_text(f"{frac:.0%}" if text is None else text, r,
-                          ColorIndex.TEXT, Option.ALIGNCENTER)
+    ctx.draw_control_text(
+        f"{frac:.0%}" if text is None else text, r, ColorIndex.TEXT, Option.ALIGNCENTER
+    )
 
 
-def listbox(ctx: Context, name: str, items: Sequence[str], selected: int,
-            height: int = 100) -> tuple[bool, int]:
+def listbox(
+    ctx: Context, name: str, items: Sequence[str], selected: int, height: int = 100
+) -> tuple[bool, int]:
     """Scrollable single-selection list; return (changed, selected).
 
     One Tab stop; Up and Down move the selection.
@@ -105,12 +123,16 @@ def listbox(ctx: Context, name: str, items: Sequence[str], selected: int,
                 selected, changed, moved = target, True, True
         ctx.layout_row([-1], 0)
         for i, item in enumerate(items):
-            clicked, r = _item(ctx, str(item), f"{name}#{i}", selected=i == selected, stop=False)
+            clicked, r = _item(
+                ctx, str(item), f"{name}#{i}", selected=i == selected, stop=False
+            )
             if clicked:
                 selected, changed = i, True
             elif moved and i == selected:
                 ctx.scroll_into_view(r)
-        ctx.nav_stop(wid, ctx.get_current_container().body)
+        panel = ctx.get_current_container()
+        assert panel is not None  # inside ctx.panel(name)
+        ctx.nav_stop(wid, panel.body)
     return changed, selected
 
 
@@ -125,13 +147,21 @@ def tabs(ctx: Context, name: str, labels: Sequence[str], index: int) -> int:
     w = max((body_w - 2 * style.padding - (n - 1) * style.spacing) // n, 1)
     ctx.layout_row([w] * n, 0)
     for i, label in enumerate(labels):
-        if _item(ctx, label, f"{name}#{i}", selected=i == index, framed=i != index,
-                 center=True)[0]:
+        if _item(
+            ctx,
+            label,
+            f"{name}#{i}",
+            selected=i == index,
+            framed=i != index,
+            center=True,
+        )[0]:
             index = i
     return index
 
 
-def combo(ctx: Context, name: str, items: Sequence[str], index: int) -> tuple[bool, int]:
+def combo(
+    ctx: Context, name: str, items: Sequence[str], index: int
+) -> tuple[bool, int]:
     """Dropdown: a button showing `items[index]` that opens a list below it.
 
     Return (changed, index).
@@ -151,8 +181,9 @@ def combo(ctx: Context, name: str, items: Sequence[str], index: int) -> tuple[bo
     return changed, index
 
 
-def menu_bar(ctx: Context, menus: Mapping[str, Sequence[str]],
-             name: str = "menu") -> tuple[str, str] | None:
+def menu_bar(
+    ctx: Context, menus: Mapping[str, Sequence[str]], name: str = "menu"
+) -> tuple[str, str] | None:
     """Row of menu buttons with dropdowns; return (menu, item) when an item is chosen."""
     titles = list(menus)
     ctx.layout_row([_text_w(ctx, [t]) for t in titles], 0)
@@ -180,7 +211,7 @@ def _viewport(ctx: Context) -> tuple[int, int]:
 
 
 @contextmanager
-def root_window(ctx: Context, name: str = "root") -> Iterator[None]:
+def root_window(ctx: Context, name: str = "root") -> Generator[None, None, None]:
     """Window that fills the OS window, follows its size, and stays behind others."""
     w, h = _viewport(ctx)
     cnt = ctx.get_container(name)
@@ -192,8 +223,9 @@ def root_window(ctx: Context, name: str = "root") -> Iterator[None]:
 
 
 @contextmanager
-def modal(ctx: Context, title: str, width: int, height: int,
-          dim: Color | None = None) -> Iterator[None]:
+def modal(
+    ctx: Context, title: str, width: int, height: int, dim: Color | None = None
+) -> Generator[None, None, None]:
     """Centered dialog that blocks input to everything else and confines Tab.
 
     Call at the top level of the frame, after other windows, on each frame the
@@ -202,7 +234,13 @@ def modal(ctx: Context, title: str, width: int, height: int,
     w, h = _viewport(ctx)
     backdrop = f"{title}/backdrop"
     ctx.bring_to_front(ctx.get_container(backdrop))
-    opt = Option.NOTITLE | Option.NORESIZE | Option.NOCLOSE | Option.NOFRAME | Option.NOSCROLL
+    opt = (
+        Option.NOTITLE
+        | Option.NORESIZE
+        | Option.NOCLOSE
+        | Option.NOFRAME
+        | Option.NOSCROLL
+    )
     ctx.get_container(backdrop).rect = Rect(0, 0, w, h)
     with ctx.window(backdrop, 0, 0, w, h, opt):
         ctx.draw_rect(Rect(0, 0, w, h), dim if dim is not None else Color(0, 0, 0, 128))
@@ -210,8 +248,9 @@ def modal(ctx: Context, title: str, width: int, height: int,
     cnt = ctx.get_container(title)
     ctx.bring_to_front(cnt)
     cnt.rect = Rect((w - width) // 2, (h - height) // 2, width, height)
-    with ctx.window(title, cnt.rect.x, cnt.rect.y, width, height,
-                    Option.NORESIZE | Option.NOCLOSE):
+    with ctx.window(
+        title, cnt.rect.x, cnt.rect.y, width, height, Option.NORESIZE | Option.NOCLOSE
+    ):
         with ctx.focus_trap():
             yield
 
@@ -225,8 +264,14 @@ def tooltip(ctx: Context, text: str) -> None:
     ctx.bring_to_front(cnt)
     old = cnt.rect
     cnt.rect = Rect(pos.x + 12, pos.y + 16, max(old.w, 1), max(old.h, 1))
-    opt = (Option.NOTITLE | Option.NORESIZE | Option.NOCLOSE | Option.NOSCROLL
-           | Option.AUTOSIZE | Option.NOINTERACT)
+    opt = (
+        Option.NOTITLE
+        | Option.NORESIZE
+        | Option.NOCLOSE
+        | Option.NOSCROLL
+        | Option.AUTOSIZE
+        | Option.NOINTERACT
+    )
     with ctx.window(name, cnt.rect.x, cnt.rect.y, cnt.rect.w, cnt.rect.h, opt):
         ctx.layout_row([_text_w(ctx, [text])], 0)
         ctx.label(text)

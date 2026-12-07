@@ -25,8 +25,9 @@ from .pymui import Command, Context, Event, Mouse, TextCommand, _translate_sdl_e
 UI = Callable[[Context], None]
 
 
-def sdl_event(kind: str, a: int = 0, b: int = 0, c: int = 0, text: bytes = b"",
-              d: int = 0) -> Event | None:
+def sdl_event(
+    kind: str, a: int = 0, b: int = 0, c: int = 0, text: bytes = b"", d: int = 0
+) -> Event | None:
     """Translate a synthetic SDL event as `poll_event()` would.
 
     kind and arguments:

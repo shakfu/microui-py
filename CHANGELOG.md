@@ -34,6 +34,10 @@
 
 - `pymui.wake()` and `EventType.WAKE` interrupt `wait_event()` from any thread. `App.redraw()` uses it on worker threads.
 
+- Examples `hello.py`, `tictactoe.py` and `dashboard.py`, after cui-py's. `dashboard.py` feeds a chart from a worker thread through `App.redraw()`, so it idles between samples.
+
+- `make qa` (lint, typecheck, test), run by a new CI workflow on every push. `make test-asan` runs the tests against an AddressSanitizer build (macOS).
+
 ### Fixed
 
 - Text that does not fit a textbox is cut at a character boundary. `textbox`, `Textbox.text` and microui's typed-input copy all cut by byte count. A split multi-byte character was decoded as U+FFFD, and the caller stored that back into its text.
@@ -52,6 +56,10 @@
 
 - `wait_event()` held the GIL while blocked, so worker threads could not run during `App(idle_timeout=...)`.
 
+- The extension was also written to `src/pymui/`. Python imports the installed copy, so the in-tree one was only ever stale. Two build dirs writing the same output also let a sanitizer build be installed by the next normal build.
+
+- `.phony` in the Makefile is now `.PHONY`; make ignored the lowercase form.
+
 ### Removed
 
 - `doc/SDL2/`: 78 vendored SDL2 headers that no build path used. The build finds SDL through `find_package(SDL2)`.
@@ -67,6 +75,8 @@
 - The vendored microui has more pymui patches: textbox editing, caret and selection fields in `mu_Context`, and `MU_COMMAND_IMAGE`. C code built against `microui.h` must be rebuilt.
 
 - `twine` is a dev dependency, for `make check` and `make publish-test`.
+
+- `make build` recompiles only changed files, and `make test` builds first. The build dir persists, and builds skip isolation, which would clear it. Cython and scikit-build-core are dev dependencies for that.
 
 - README documents float truncation in `Vec2`/`Rect`/`Color`, textbox cut behaviour, and `Event.keycode` for keys microui does not define. `doc/usage.md` is marked as the upstream C manual.
 

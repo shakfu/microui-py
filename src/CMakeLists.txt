@@ -1,6 +1,3 @@
-
-set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/src/pymui)
-
 find_package(
 	Python
 	COMPONENTS Interpreter Development.Module ${SKBUILD_SABI_COMPONENT}
